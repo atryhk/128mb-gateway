@@ -102,11 +102,18 @@ IGNORE = shutil.ignore_patterns(
 
 
 def module_dir() -> str:
+    # A fresh CI runner has an empty module cache: `go list -m` then
+    # reports an empty Dir instead of downloading. Fetch first.
+    subprocess.run(["go", "mod", "download", "github.com/sagernet/sing-box"],
+                   check=True)
     out = subprocess.run(
         ["go", "list", "-m", "-f", "{{.Dir}}",
          "github.com/sagernet/sing-box"],
         capture_output=True, text=True, check=True)
-    return out.stdout.strip()
+    path = out.stdout.strip()
+    if not path or not os.path.isdir(path):
+        raise SystemExit("sing-box module dir not found after download: %r" % path)
+    return path
 
 
 def main() -> int:
