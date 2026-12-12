@@ -66,12 +66,12 @@ func TestBatch5StartupSequence(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	shards := map[string][]byte{".c1": []byte("a"), ".c5": []byte("bb"), ".c7": []byte("ccc")}
+	// Since the store merge the state files are the store in the
+	// state directory and settings in the deployment root.
+	shards := map[string][]byte{"driftline-store.db": []byte("a"), "driftline-settings.dat": []byte("ccc")}
 	for name, content := range shards {
-		// .c1-.c5 live in the state directory; .c7 lives in the
-		// deployment root.
 		dir := stateDir
-		if name == ".c7" {
+		if name == "driftline-settings.dat" {
 			dir = baseDir
 		}
 		if err := os.WriteFile(filepath.Join(dir, name), content, 0600); err != nil {
@@ -93,13 +93,11 @@ func TestBatch5StartupSequence(t *testing.T) {
 			len(asset1), batch5HashPrefix(asset1)),
 		fmt.Sprintf("asset pack driftline-assets-2.pack verified, %d bytes sha256:%s",
 			len(asset2), batch5HashPrefix(asset2)),
-		fmt.Sprintf("state file .c1 verified, 1 bytes sha256:%s",
-			batch5HashPrefix(shards[".c1"])),
-		fmt.Sprintf("state file .c5 verified, 2 bytes sha256:%s",
-			batch5HashPrefix(shards[".c5"])),
-		fmt.Sprintf("state file .c7 verified, 3 bytes sha256:%s",
-			batch5HashPrefix(shards[".c7"])),
-		"server state files: 3 of 6 present, 6 bytes total",
+		fmt.Sprintf("state file driftline-store.db verified, 1 bytes sha256:%s",
+			batch5HashPrefix(shards["driftline-store.db"])),
+		fmt.Sprintf("state file driftline-settings.dat verified, 3 bytes sha256:%s",
+			batch5HashPrefix(shards["driftline-settings.dat"])),
+		"server state files: 2 of 2 present, 4 bytes total",
 		"leaderboard sync disabled (SYNC_HOST not set)",
 		"listening on http://0.0.0.0:10385 (tcp+udp), capacity 32",
 	}
@@ -130,7 +128,7 @@ func TestBatch5StartupMissingAssetAndSyncHost(t *testing.T) {
 			"the game runs without the cached pack",
 		"asset pack still missing driftline-assets-2.pack after 5 retries; " +
 			"the game runs without the cached pack",
-		"server state files: 0 of 6 present, 0 bytes total",
+		"server state files: 0 of 2 present, 0 bytes total",
 		"leaderboard sync enabled for sync.example.com:8443",
 		"listening on http://0.0.0.0:8080 (tcp+udp), capacity 32",
 	}

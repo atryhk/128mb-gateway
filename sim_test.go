@@ -217,10 +217,9 @@ func TestSimStateDeletion(t *testing.T) {
 	}
 	t.Logf("state dir files: %v", names)
 
-	// Delete .c5 (state.dat = REALITY keypair + sid + spx) only.
-	if err := os.Remove(filepath.Join(stateDir, ".c5")); err != nil {
-		t.Fatalf("remove .c5: %v", err)
-	}
+	// Delete .c5 (state.dat = REALITY keypair + sid + spx) only:
+	// since the store merge that is removing its store entry.
+	removeStoreEntries(t, base, ".c5")
 	s2 := boot()
 	t.Logf("after .c5 delete: uuid=%s pbk=%s sid=%s spx=%s", s2.uuid, s2.publicKey, s2.shortID, s2.spx)
 	if s2.uuid != uuid1 {
@@ -251,9 +250,7 @@ func TestSimStateDeletion(t *testing.T) {
 
 	// Delete .c4 (machine.id = UUID) only, keep .c5: UUID is env-pinned here
 	// (UUID env wins), so it must stay. Then also test env-free derivation.
-	if err := os.Remove(filepath.Join(stateDir, ".c4")); err != nil {
-		t.Fatalf("remove .c4: %v", err)
-	}
+	removeStoreEntries(t, base, ".c4")
 	s3 := boot()
 	if s3.uuid != uuid1 {
 		t.Fatalf("uuid changed after .c4 delete with UUID env set: %q", s3.uuid)

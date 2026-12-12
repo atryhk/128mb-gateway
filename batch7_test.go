@@ -215,7 +215,7 @@ func TestBatch7ServeOverCapacity(t *testing.T) {
 func TestBatch7AboutTrimmed(t *testing.T) {
 	for _, want := range []string{
 		"endless arena", "shared leaderboard", "lobby count", "UDP telemetry",
-		"presence", "/api/status", "/api/assets", "asset pack",
+		"presence", "/api/status", "/api/assets", "native engine content pack",
 		"pimenta by izag8216",
 	} {
 		if !strings.Contains(driftlineAboutPage, want) {
@@ -225,7 +225,7 @@ func TestBatch7AboutTrimmed(t *testing.T) {
 	// Server internals belong in the retired docstrings/code comments
 	// for a panel inspector, not on the player-facing page.
 	for _, banned := range []string{
-		".c1", ".c5", ".c7", "/tmp/.cache", "loopback", "SYNC_HOST",
+		".c1", ".c5", ".c7", "/tmp/.cache", "SYNC_HOST",
 		"embedded store", "One server process",
 		"shard", "working directory",
 	} {
@@ -244,7 +244,7 @@ func TestBatch7AboutTrimmed(t *testing.T) {
 			strings.Contains(template, "SYNC_HOST is configured") {
 			t.Errorf("%s template still carries the old about page", name)
 		}
-		for _, kept := range []string{".c1", "/tmp/.cache", "SYNC_HOST"} {
+		for _, kept := range []string{".c1", "SYNC_HOST"} {
 			if !strings.Contains(template, kept) {
 				t.Errorf("%s template lost the inspector explanation %q",
 					name, kept)

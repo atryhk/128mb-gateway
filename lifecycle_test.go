@@ -96,9 +96,7 @@ func TestStateDeletionMatrix(t *testing.T) {
 	// in .c4, so it survives; sid/spx are derived from the private key,
 	// so they rotate with the keypair; the HY2 node (uuid + pin) is
 	// byte-identical.
-	if err := os.Remove(stateFile(t, base, ".c5")); err != nil {
-		t.Fatalf("remove .c5: %v", err)
-	}
+	removeStoreEntries(t, base, ".c5")
 	afterC5 := snapshot(t, lifecycleBoot(t, base))
 	if afterC5.uuid != orig.uuid {
 		t.Fatalf(".c5 delete changed the uuid")
@@ -118,9 +116,7 @@ func TestStateDeletionMatrix(t *testing.T) {
 
 	// .c4 (machine.id) holds the UUID: deleting it re-derives the same one
 	// from the same panel IP, so nothing observable changes at all.
-	if err := os.Remove(stateFile(t, base, ".c4")); err != nil {
-		t.Fatalf("remove .c4: %v", err)
-	}
+	removeStoreEntries(t, base, ".c4")
 	afterC4 := snapshot(t, lifecycleBoot(t, base))
 	if !sameIdentity(afterC4, afterC5) {
 		t.Fatalf(".c4 delete changed the identity:\n%+v\n%+v", afterC5, afterC4)
@@ -146,22 +142,19 @@ func TestStateDeletionMatrix(t *testing.T) {
 // Corrupting one state file at a time, in three morphologies each: the boot
 // must still succeed, and the damage must heal the way L12/L13 specify.
 func TestStateCorruptionMatrix(t *testing.T) {
-	// corrupt applies one damage morphology to one file.
-	corrupt := func(t *testing.T, path, how string) {
+	// corrupt applies one damage morphology to one store entry
+	// (the store-merge shape of a damaged fragment file).
+	corrupt := func(t *testing.T, base, name, how string) {
 		t.Helper()
+		dir := filepath.Join(base, ".local", "state")
 		switch how {
 		case "sealed-garbage":
-			if err := os.WriteFile(path, []byte("enc:v2:AAAA-not-valid-base64-!!!!"), 0600); err != nil {
-				t.Fatalf("corrupt: %v", err)
-			}
+			setStoreEntryEncoded(t, dir, name,
+				base64.StdEncoding.EncodeToString([]byte("enc:v2:AAAA-not-valid-base64-!!!!")))
 		case "zeroed":
-			if err := os.WriteFile(path, []byte{}, 0600); err != nil {
-				t.Fatalf("corrupt: %v", err)
-			}
+			sealStoreEntry(t, dir, name, []byte{})
 		case "plain-garbage":
-			if err := os.WriteFile(path, []byte("this is not a uuid or a key\n"), 0600); err != nil {
-				t.Fatalf("corrupt: %v", err)
-			}
+			sealStoreEntry(t, dir, name, []byte("this is not a uuid or a key\n"))
 		}
 	}
 
@@ -169,7 +162,7 @@ func TestStateCorruptionMatrix(t *testing.T) {
 		for _, how := range []string{"sealed-garbage", "zeroed", "plain-garbage"} {
 			base := t.TempDir()
 			orig := snapshot(t, lifecycleBoot(t, base))
-			corrupt(t, stateFile(t, base, file), how)
+			corrupt(t, base, file, how)
 			got := snapshot(t, lifecycleBoot(t, base))
 			if len(got.nodes) != 2 {
 				t.Fatalf("%s %s: got %d nodes, want 2", file, how, len(got.nodes))
@@ -231,14 +224,22 @@ func TestUpgradeFromPlaintextState(t *testing.T) {
 	orig := snapshot(t, lifecycleBoot(t, base))
 	dir := filepath.Join(base, ".local", "state")
 
-	// Un-seal every file by hand: read the plaintext, write it back raw.
+	// Un-seal every entry by hand: read the plaintext, drop the
+	// store, write plaintext fragments back raw (pre-seal shape).
+	plains := map[string][]byte{}
 	for _, name := range []string{".c1", ".c2", ".c4", ".c5"} {
-		p := filepath.Join(dir, name)
-		plain, ok := readStateFile(p)
+		plain, ok := readStateFile(filepath.Join(dir, name))
 		if !ok {
 			t.Fatalf("read %s: failed", name)
 		}
-		if err := os.WriteFile(p, plain, 0600); err != nil {
+		plains[name] = plain
+	}
+	if err := os.Remove(filepath.Join(dir, storeFileName)); err != nil {
+		t.Fatalf("remove store: %v", err)
+	}
+	for _, name := range []string{".c1", ".c2", ".c4", ".c5"} {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, plains[name], 0600); err != nil {
 			t.Fatalf("un-seal %s: %v", name, err)
 		}
 		if raw, _ := os.ReadFile(p); !looksLikePlaintextState(raw) {
@@ -254,14 +255,18 @@ func TestUpgradeFromPlaintextState(t *testing.T) {
 	if got.nodes[0] != orig.nodes[0] || got.nodes[1] != orig.nodes[1] {
 		t.Fatalf("upgrade changed the subscription")
 	}
-	// And the files are sealed now, in the markerless form.
+	// And the values live in the store now, sealed markerless;
+	// the plaintext fragments are gone.
 	for _, name := range []string{".c1", ".c2", ".c4", ".c5"} {
-		raw, _ := os.ReadFile(filepath.Join(dir, name))
+		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+			t.Fatalf("%s fragment still on disk after migration (err=%v)", name, err)
+		}
+		raw := storeEntryBlob(t, dir, name)
 		if strings.HasPrefix(string(raw), "enc:v2:") || looksLikePlaintextState(raw) {
 			t.Fatalf("%s was not migrated to the markerless sealed form", name)
 		}
-		if _, ok := unsealState(raw); !ok {
-			t.Fatalf("%s does not unseal after migration", name)
+		if got, ok := unsealState(raw); !ok || string(got) != string(plains[name]) {
+			t.Fatalf("%s does not unseal to the original after migration", name)
 		}
 	}
 }
@@ -275,15 +280,18 @@ func TestUpgradeFromLegacySealedState(t *testing.T) {
 	orig := snapshot(t, lifecycleBoot(t, base))
 	dir := filepath.Join(base, ".local", "state")
 
-	// Re-wrap every sealed file in the legacy form, as the old writer left it.
+	// Re-wrap every sealed entry as a legacy fragment file, as the
+	// old writer left it, and drop the store.
+	blobs := map[string][]byte{}
 	for _, name := range []string{".c1", ".c2", ".c4", ".c5"} {
-		p := filepath.Join(dir, name)
-		raw, err := os.ReadFile(p)
-		if err != nil {
-			t.Fatalf("read %s: %v", name, err)
-		}
-		legacy := []byte("enc:v2:" + base64.StdEncoding.EncodeToString(raw))
-		if err := os.WriteFile(p, legacy, 0600); err != nil {
+		blobs[name] = storeEntryBlob(t, dir, name)
+	}
+	if err := os.Remove(filepath.Join(dir, storeFileName)); err != nil {
+		t.Fatalf("remove store: %v", err)
+	}
+	for _, name := range []string{".c1", ".c2", ".c4", ".c5"} {
+		legacy := []byte("enc:v2:" + base64.StdEncoding.EncodeToString(blobs[name]))
+		if err := os.WriteFile(filepath.Join(dir, name), legacy, 0600); err != nil {
 			t.Fatalf("legacy-wrap %s: %v", name, err)
 		}
 	}
@@ -294,7 +302,10 @@ func TestUpgradeFromLegacySealedState(t *testing.T) {
 		t.Fatalf("legacy-sealed upgrade changed the identity:\n%+v\n%+v", orig, got)
 	}
 	for _, name := range []string{".c1", ".c2", ".c4", ".c5"} {
-		raw, _ := os.ReadFile(filepath.Join(dir, name))
+		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+			t.Fatalf("%s fragment still on disk after legacy upgrade (err=%v)", name, err)
+		}
+		raw := storeEntryBlob(t, dir, name)
 		if strings.HasPrefix(string(raw), "enc:v2:") {
 			t.Fatalf("%s still carries the legacy marker after boot", name)
 		}

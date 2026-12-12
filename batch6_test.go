@@ -25,13 +25,15 @@ func TestBatch6StartupSixOfSixAndManifest(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Store in the state directory, settings in the deployment
+	// root; a legacy fragment beside them is not counted.
 	shards := map[string][]byte{
-		".c1": []byte("1"), ".c2": []byte("22"), ".c3": []byte("333"),
-		".c4": []byte("4444"), ".c5": []byte("55555"), ".c7": []byte("777777"),
+		"driftline-store.db": []byte("55555"), "driftline-settings.dat": []byte("777777"),
+		".c1": []byte("1"),
 	}
 	for name, content := range shards {
 		dir := stateDir
-		if name == ".c7" {
+		if name == "driftline-settings.dat" {
 			dir = baseDir // deployment root, not the state directory
 		}
 		if err := os.WriteFile(filepath.Join(dir, name), content, 0600); err != nil {
@@ -46,9 +48,9 @@ func TestBatch6StartupSixOfSixAndManifest(t *testing.T) {
 	s.logStartup()
 	got := batch5Messages(t, buf.String())
 	for _, want := range []string{
-		fmt.Sprintf("state file .c7 verified, 6 bytes sha256:%s",
-			batch5HashPrefix(shards[".c7"])),
-		"server state files: 6 of 6 present, 21 bytes total",
+		fmt.Sprintf("state file driftline-settings.dat verified, 6 bytes sha256:%s",
+			batch5HashPrefix(shards["driftline-settings.dat"])),
+		"server state files: 2 of 2 present, 11 bytes total",
 	} {
 		found := false
 		for _, line := range got {

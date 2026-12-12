@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -110,6 +111,53 @@ func TestUnsealEnvDualRead(t *testing.T) {
 	}
 }
 
+// --- store helpers -------------------------------------------------------
+// Since the store merge the numbered fragments live as sealed entries
+// inside driftline-store.db; tests that damage or delete state must
+// manipulate the store entry, not a fragment file the store supersedes.
+
+func writeStoreDoc(t *testing.T, dir string, doc storeDoc) {
+	t.Helper()
+	body, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatalf("marshal store: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, storeFileName), append(body, '\n'), 0600); err != nil {
+		t.Fatalf("write store: %v", err)
+	}
+}
+
+func setStoreEntryEncoded(t *testing.T, dir, name, encoded string) {
+	t.Helper()
+	doc := loadStore(dir)
+	doc.Entries[name] = encoded
+	writeStoreDoc(t, dir, doc)
+}
+
+// sealStoreEntry stores plain as the sealed store entry for name, the
+// store-merge shape of a fragment holding plain.
+func sealStoreEntry(t *testing.T, dir, name string, plain []byte) {
+	t.Helper()
+	sealed, err := sealState(plain)
+	if err != nil {
+		t.Fatalf("seal %s: %v", name, err)
+	}
+	setStoreEntryEncoded(t, dir, name, base64.StdEncoding.EncodeToString(sealed))
+}
+
+func storeEntryBlob(t *testing.T, dir, name string) []byte {
+	t.Helper()
+	encoded, present := loadStore(dir).Entries[name]
+	if !present {
+		t.Fatalf("store has no %s entry", name)
+	}
+	blob, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		t.Fatalf("store %s entry is not base64: %v", name, err)
+	}
+	return blob
+}
+
 // --- file helpers --------------------------------------------------------
 
 func TestWriteSealedStateRoundTrip(t *testing.T) {
@@ -121,21 +169,29 @@ func TestWriteSealedStateRoundTrip(t *testing.T) {
 		t.Fatalf("write: %v", err)
 	}
 
-	// The file on disk must not contain the plaintext.
-	raw, err := os.ReadFile(path)
+	// The write lands in the store, not a fragment file: no .c2 on
+	// disk, and the store bytes must not contain the plaintext.
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("fragment file exists after store write (err=%v)", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, storeFileName))
 	if err != nil {
-		t.Fatalf("read back: %v", err)
+		t.Fatalf("read store back: %v", err)
 	}
 	if strings.Contains(string(raw), "PRIVATE KEY") {
-		t.Fatalf("the file on disk still holds the key:\n%s", raw)
+		t.Fatalf("the store on disk still holds the key:\n%s", raw)
 	}
-	if strings.HasPrefix(string(raw), legacyStateSealPrefix) || looksLikePlaintextState(raw) {
-		t.Fatalf("the file is not sealed in the current form: %q", string(raw[:16]))
+	blob := storeEntryBlob(t, dir, ".c2")
+	if strings.HasPrefix(string(blob), legacyStateSealPrefix) || looksLikePlaintextState(blob) {
+		t.Fatalf("the entry is not sealed in the current form")
+	}
+	if got, ok := unsealState(blob); !ok || string(got) != string(want) {
+		t.Fatalf("store entry does not unseal to the value: ok=%v", ok)
 	}
 
 	// Permissions: owner only. On Windows Go's chmod only toggles the read-only
 	// bit, so the mode is checked where the mode means something.
-	st, err := os.Stat(path)
+	st, err := os.Stat(filepath.Join(dir, storeFileName))
 	if err != nil {
 		t.Fatalf("stat: %v", err)
 	}
@@ -173,13 +229,21 @@ func TestReadStateFileMigratesPlaintext(t *testing.T) {
 		t.Fatalf("readStateFile changed the value")
 	}
 
-	// The file on disk must now be sealed.
-	raw, _ := os.ReadFile(path)
-	if strings.HasPrefix(string(raw), legacyStateSealPrefix) || looksLikePlaintextState(raw) {
-		t.Fatalf("the plaintext file was not migrated: %q", string(raw[:16]))
+	// The plaintext fragment must now be gone, migrated into the
+	// store as a sealed entry; the UUID is not readable on disk.
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("plaintext fragment still on disk after migration (err=%v)", err)
 	}
+	raw, _ := os.ReadFile(filepath.Join(dir, storeFileName))
 	if strings.Contains(string(raw), "12345678") {
 		t.Fatalf("the UUID is still readable on disk")
+	}
+	blob := storeEntryBlob(t, dir, ".c4")
+	if strings.HasPrefix(string(blob), legacyStateSealPrefix) || looksLikePlaintextState(blob) {
+		t.Fatalf("the migrated entry is not sealed in the current form")
+	}
+	if got, ok := unsealState(blob); !ok || string(got) != string(plain) {
+		t.Fatalf("migrated entry does not unseal to the plaintext: ok=%v", ok)
 	}
 
 	// And a second read still returns the same value.
@@ -302,14 +366,10 @@ func TestReadStateFileDamagedRawSealed(t *testing.T) {
 func TestUnsealEnvBlobEndingInCR(t *testing.T) {
 	plain := []byte("API_PATH=zhkarc\n")
 	for i := 0; i < 100000; i++ {
-		legacy, err := sealEnv(plain)
+		// sealEnv writes the markerless raw blob now.
+		blob, err := sealEnv(plain)
 		if err != nil {
 			t.Fatalf("sealEnv: %v", err)
-		}
-		blob, err := base64.StdEncoding.DecodeString(
-			strings.TrimPrefix(string(legacy), envSealPrefix))
-		if err != nil {
-			t.Fatalf("decode legacy blob: %v", err)
 		}
 		if blob[len(blob)-1] != '\r' {
 			continue

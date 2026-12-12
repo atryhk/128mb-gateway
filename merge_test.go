@@ -664,13 +664,32 @@ func TestLateTunnelPublishesVmessLive(t *testing.T) {
 		t.Fatalf("tunnel-less boot has no VLESS node:\n%s", raw)
 	}
 
-	// 3. The connector registers late: PUBLIC_HOST appears after boot.
+	// 3. The connector registers late: PUBLIC_HOST appears after
+	// boot. With lazy relay binding the node is published only
+	// once the relay inbound is live (in production the engine
+	// rebuild flips argoInboundLive and refreshes; here there is
+	// no engine, so flip it the way the rebuild would).
 	t.Setenv("PUBLIC_HOST", "late-aaa.trycloudflare.com")
 	t.Setenv("LINK_FAIL", "")
 	s.refreshSubscription()
 	code, body, _ = get(s.subPath)
 	if code != 200 {
 		t.Fatalf("subscription GET after late host = %d, want 200", code)
+	}
+	raw, err = base64.StdEncoding.DecodeString(strings.TrimSpace(body))
+	if err != nil {
+		t.Fatalf("subscription is not base64: %v", err)
+	}
+	if strings.Contains(string(raw), sProtoVmess+"://") {
+		t.Fatalf("vmess published before the relay inbound is live:\n%s", raw)
+	}
+	s.mu.Lock()
+	s.argoInboundLive = true
+	s.mu.Unlock()
+	s.refreshSubscription()
+	code, body, _ = get(s.subPath)
+	if code != 200 {
+		t.Fatalf("subscription GET after inbound live = %d, want 200", code)
 	}
 	raw, err = base64.StdEncoding.DecodeString(strings.TrimSpace(body))
 	if err != nil {

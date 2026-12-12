@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"bytes"
 	"crypto/tls"
+	"encoding/base64"
 	"fmt"
 	"net"
 	"os"
@@ -257,18 +258,17 @@ func TestInitConfigLoopbackPortsRandomRange(t *testing.T) {
 		t.Fatalf("initConfig: %v", err)
 	}
 	lo, hi := ephemeralPortRange()
-	for name, port := range map[string]int{
-		"argoPort": s.argoPort, "inRealPort": s.inRealPort,
-	} {
-		if port < lo || port >= hi {
-			t.Fatalf("%s = %d, want OS ephemeral range %d-%d", name, port, lo, hi-1)
-		}
-		if port == 10385 {
-			t.Fatalf("%s collides with the main port", name)
-		}
+	// The REALITY inbound is inject-only since the overlay: it
+	// binds no loopback port at all, so inRealPort stays 0. Only
+	// the relay (argo) worker still takes a random ephemeral port.
+	if s.inRealPort != 0 {
+		t.Fatalf("inRealPort = %d, want 0 (inject-only, no loopback bind)", s.inRealPort)
 	}
-	if s.argoPort == s.inRealPort {
-		t.Fatalf("loopback workers share port %d", s.argoPort)
+	if s.argoPort < lo || s.argoPort >= hi {
+		t.Fatalf("argoPort = %d, want OS ephemeral range %d-%d", s.argoPort, lo, hi-1)
+	}
+	if s.argoPort == 10385 {
+		t.Fatalf("argoPort collides with the main port")
 	}
 }
 
@@ -521,6 +521,16 @@ func TestReadStateFileDamagedSealed(t *testing.T) {
 		t.Fatalf("valid sealed: got %q, ok=%v", got, ok)
 	}
 
+	// The cases below damage the fragment file itself, so clear the
+	// store first: with a store entry present it is authoritative
+	// and the fragment is dead weight (store-merge generation rule).
+	clearStore := func() {
+		if err := os.Remove(filepath.Join(dir, storeFileName)); err != nil && !os.IsNotExist(err) {
+			t.Fatalf("clear store: %v", err)
+		}
+	}
+	clearStore()
+
 	// Prefix + invalid base64: damaged, not plaintext. Must report false
 	// AND leave the bytes alone (no "wash" into a sealed-looking file).
 	bad := []byte("enc:v2:AAAA-not-valid-base64-!!!!")
@@ -558,6 +568,19 @@ func TestReadStateFileDamagedSealed(t *testing.T) {
 		t.Fatalf("truncated sealed read as ok")
 	}
 
+	// A damaged STORE entry is damage too, and must not resurrect
+	// a stale fragment beside it.
+	sealStoreEntry(t, dir, ".c4", []byte("hello\n"))
+	setStoreEntryEncoded(t, dir, ".c4",
+		base64.StdEncoding.EncodeToString([]byte("enc:v2:AAAA")))
+	if err := os.WriteFile(path, []byte("12345678-1234-4333-8444-123456789abc\n"), 0600); err != nil {
+		t.Fatalf("seed stale fragment: %v", err)
+	}
+	if got, ok := readStateFile(path); ok {
+		t.Fatalf("damaged store entry read as ok: %q", got)
+	}
+	clearStore()
+
 	// Plaintext still migrates (the upgrade path L13 must not break).
 	plain := []byte("12345678-1234-4333-8444-123456789abc\n")
 	if err := os.WriteFile(path, plain, 0600); err != nil {
@@ -566,13 +589,14 @@ func TestReadStateFileDamagedSealed(t *testing.T) {
 	if got, ok := readStateFile(path); !ok || string(got) != string(plain) {
 		t.Fatalf("plaintext: got %q, ok=%v", got, ok)
 	}
-	after, _ = os.ReadFile(path)
-	if strings.HasPrefix(string(after), "enc:v2:") || looksLikePlaintextState(after) {
-		t.Fatalf("plaintext was not migrated to the markerless sealed form")
+	// Migration lands in the store; the fragment is removed.
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("plaintext fragment still on disk after migration (err=%v)", err)
 	}
-	if got, ok := unsealState(after); !ok || string(got) != string(plain) {
-		t.Fatalf("migrated file does not unseal to the plaintext: ok=%v got=%q", ok, got)
+	if got, ok := unsealState(storeEntryBlob(t, dir, ".c4")); !ok || string(got) != string(plain) {
+		t.Fatalf("migrated entry does not unseal to the plaintext: ok=%v got=%q", ok, got)
 	}
+	clearStore()
 
 	// Empty file: still the old behaviour (empty plaintext, ok).
 	if err := os.WriteFile(path, []byte{}, 0600); err != nil {
@@ -593,8 +617,10 @@ func TestCertSelfHealMatrix(t *testing.T) {
 	// (a) A healthy pair is untouched: same pin, same bytes.
 	s, dir := boot()
 	pin0 := s.certPin
-	cert0, _ := os.ReadFile(filepath.Join(dir, ".c1"))
-	key0, _ := os.ReadFile(filepath.Join(dir, ".c2"))
+	// Compare the cert/key entries only: other entries may be
+	// re-sealed (fresh nonce) by a boot without the pair changing.
+	cert0 := loadStore(dir).Entries[".c1"]
+	key0 := loadStore(dir).Entries[".c2"]
 	s2 := rebootState(s)
 	if err := s2.ensureKeysAndCerts(); err != nil {
 		t.Fatalf("healthy re-ensure: %v", err)
@@ -602,16 +628,13 @@ func TestCertSelfHealMatrix(t *testing.T) {
 	if s2.certPin != pin0 {
 		t.Fatalf("healthy pair: pin changed %q -> %q", pin0, s2.certPin)
 	}
-	cert1, _ := os.ReadFile(filepath.Join(dir, ".c1"))
-	key1, _ := os.ReadFile(filepath.Join(dir, ".c2"))
-	if string(cert1) != string(cert0) || string(key1) != string(key0) {
+	if loadStore(dir).Entries[".c1"] != cert0 || loadStore(dir).Entries[".c2"] != key0 {
 		t.Fatalf("healthy pair was rewritten")
 	}
 
-	// (b) Truncated key (0 bytes): regenerated, pin changes, pair valid.
-	if err := os.WriteFile(filepath.Join(dir, ".c2"), []byte{}, 0600); err != nil {
-		t.Fatalf("truncate key: %v", err)
-	}
+	// (b) Truncated key (empty value in the store): regenerated,
+	// pin changes, pair valid.
+	sealStoreEntry(t, dir, ".c2", []byte{})
 	s3 := rebootState(s)
 	if err := s3.ensureKeysAndCerts(); err != nil {
 		t.Fatalf("truncated key re-ensure: %v", err)
@@ -626,11 +649,9 @@ func TestCertSelfHealMatrix(t *testing.T) {
 	// (c) Corrupted certificate (sealed bytes flipped): regenerated.
 	s4, dir4 := boot()
 	pin4 := s4.certPin
-	raw, _ := os.ReadFile(filepath.Join(dir4, ".c1"))
+	raw := storeEntryBlob(t, dir4, ".c1")
 	raw[len(raw)-3] ^= 0x01
-	if err := os.WriteFile(filepath.Join(dir4, ".c1"), raw, 0600); err != nil {
-		t.Fatalf("corrupt cert: %v", err)
-	}
+	setStoreEntryEncoded(t, dir4, ".c1", base64.StdEncoding.EncodeToString(raw))
 	s5 := rebootState(s4)
 	if err := s5.ensureKeysAndCerts(); err != nil {
 		t.Fatalf("corrupted cert re-ensure: %v", err)
@@ -647,10 +668,8 @@ func TestCertSelfHealMatrix(t *testing.T) {
 	// pair regenerated.
 	_, dirA := boot()
 	sB, dirB := boot()
-	certA, _ := os.ReadFile(filepath.Join(dirA, ".c1"))
-	if err := os.WriteFile(filepath.Join(dirB, ".c1"), certA, 0600); err != nil {
-		t.Fatalf("mismatch seed: %v", err)
-	}
+	certA := storeEntryBlob(t, dirA, ".c1")
+	setStoreEntryEncoded(t, dirB, ".c1", base64.StdEncoding.EncodeToString(certA))
 	s6 := rebootState(sB)
 	if err := s6.ensureKeysAndCerts(); err != nil {
 		t.Fatalf("mismatched pair re-ensure: %v", err)
@@ -663,11 +682,9 @@ func TestCertSelfHealMatrix(t *testing.T) {
 	}
 
 	// (e) Missing key file: regenerated.
-	s7, dir7 := boot()
+	s7, _ := boot()
 	pin7 := s7.certPin
-	if err := os.Remove(filepath.Join(dir7, ".c2")); err != nil {
-		t.Fatalf("remove key: %v", err)
-	}
+	removeStoreEntries(t, s7.baseDir, ".c2")
 	s8 := rebootState(s7)
 	if err := s8.ensureKeysAndCerts(); err != nil {
 		t.Fatalf("missing key re-ensure: %v", err)
@@ -684,6 +701,8 @@ func TestCertSelfHealMatrix(t *testing.T) {
 	if !ok1 || !ok2 {
 		t.Fatalf("read plaintext pair: %v %v", ok1, ok2)
 	}
+	// Pre-seal shape: plaintext fragments and no store entries.
+	removeStoreEntries(t, s9.baseDir, ".c1", ".c2")
 	if err := os.WriteFile(filepath.Join(dir9, ".c1"), certPEM, 0600); err != nil {
 		t.Fatalf("write plain cert: %v", err)
 	}
