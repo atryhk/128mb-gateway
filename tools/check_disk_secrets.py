@@ -200,15 +200,35 @@ def main():
         # writes directly, holding resolved names and addresses. It cannot be
         # sealed without breaking the engine, and it holds no credential -- so
         # it is excluded here and noted rather than counted as a failure.
-        states = [f for f in found if os.path.basename(f).startswith(".c")]
-        check("state files exist", len(states) >= 4, "%d files" % len(states))
+        # Current form: fragments merged into driftline-store.db (JSON
+        # container of sealed blobs), settings in driftline-settings.dat.
+        # Legacy .c fragments may still exist mid-migration.
+        states = [f for f in found
+                  if os.path.basename(f).startswith(".c")
+                  or os.path.basename(f) in ("driftline-store.db",
+                                             "driftline-settings.dat")]
+        check("state files exist",
+              any(os.path.basename(f) == "driftline-store.db" for f in states),
+              "%d files" % len(states))
         unsealed = []
         for f in states:
             base = os.path.basename(f)
             if base == ".c3":
                 continue  # engine cache, see above
             data = open(f, "rb").read()
-            if not is_sealed_form(data):
+            if base == "driftline-store.db":
+                import base64
+                import json
+                try:
+                    entries = json.loads(data.decode("utf-8")).get("entries", {})
+                    ok = bool(entries) and all(
+                        is_sealed_form(base64.b64decode(v))
+                        for v in entries.values())
+                except Exception:
+                    ok = False
+                if not ok:
+                    unsealed.append(os.path.relpath(f, work))
+            elif not is_sealed_form(data):
                 unsealed.append(os.path.relpath(f, work))
         check("every credential file is sealed", not unsealed,
               ", ".join(unsealed) or "all sealed except .c3 (engine cache)")
