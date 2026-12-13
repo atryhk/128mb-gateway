@@ -95,6 +95,11 @@ const ABOUT = '<!doctype html><html lang="en"><head>' +
   'and runs locally; rooms run from the native engine. ' +
   'Server status: ' +
   '<a href="/api/status">/api/status</a>.</p>' +
+  '<p>Server state is kept in .local/state/: ' +
+  'driftline-store.json (server store), driftline.json ' +
+  '(leaderboard), driftline-cache.db (engine cache) and ' +
+  'session.dat (session export); an older engine cache may ' +
+  'remain as driftline-cache-legacy.db.</p>' +
   '<p><a href="/">Play</a> - ' +
   '<a href="/leaderboard">Leaderboard</a></p></body></html>';
 const ADMIN = '<!doctype html><html lang="zh"><head>' +

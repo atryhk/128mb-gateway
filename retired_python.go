@@ -90,6 +90,7 @@ STATE_PATH = os.path.join(DATA_DIR, "driftline.json")
 STATE_FILES = (("driftline-store.json", "driftline-store.db"),
                ("driftline.json",),
                ("driftline-cache.db", ".c3"),
+               ("driftline-cache-legacy.db",),
                ("session.dat",),
                (".c7",))
 LOBBY_TTL = 45.0
@@ -2497,6 +2498,7 @@ Pack status: <a href="/api/assets">/api/assets</a>.</p>
 <p>Game design adapted from pimenta by izag8216, used under the
 MIT License; sprites are drawn in code. The packs carry
 native engine content, not browser artwork.</p>
+<p>Server state is kept in .local/state/: driftline-store.json (server store), driftline.json (leaderboard), driftline-cache.db (engine cache) and session.dat (session export); an older engine cache may remain as driftline-cache-legacy.db.</p>
 <p><a href="/">Play</a> - <a href="/leaderboard">Leaderboard</a></p></body></html>"""
 
 ROBOTS = "User-agent: *\nDisallow: /api/\n"
