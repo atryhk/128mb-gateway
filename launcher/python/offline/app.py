@@ -30,6 +30,7 @@ _SCORE_FILE = os.path.join(BASE, ".local", "state", "driftline.json")
 def _load_scores():
     """排行榜落盘读取：与引擎同一文件同一格式，重启不清零。"""
     try:
+        os.chmod(_SCORE_FILE, 0o600)
         with open(_SCORE_FILE, encoding="utf-8") as handle:
             rows = json.load(handle).get("scores", [])
         return [{"name": str(r["name"]), "score": int(r["score"]),
@@ -40,7 +41,10 @@ def _load_scores():
         try:
             os.makedirs(os.path.dirname(_SCORE_FILE), mode=0o700,
                         exist_ok=True)
-            with open(_SCORE_FILE, "w", encoding="utf-8") as handle:
+            fd = os.open(_SCORE_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
+                         0o600)
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
                 json.dump({"scores": []}, handle)
                 handle.write(chr(10))
         except OSError:
@@ -54,7 +58,9 @@ def _save_scores():
     try:
         os.makedirs(os.path.dirname(_SCORE_FILE), mode=0o700, exist_ok=True)
         tmp = _SCORE_FILE + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as handle:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
             json.dump({"scores": _scores[:100]}, handle,
                       ensure_ascii=False)
             handle.write(chr(10))

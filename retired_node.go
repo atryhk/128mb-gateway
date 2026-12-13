@@ -164,6 +164,7 @@ function sortScores() {
 
 function loadScores() {
   try {
+    fs.chmodSync(STATE_PATH, 0o600);
     const data = JSON.parse(fs.readFileSync(STATE_PATH, 'utf8'));
     const rows = Array.isArray(data) ? data : data.scores;
     if (Array.isArray(rows)) {
@@ -182,7 +183,9 @@ function saveScores() {
   try {
     fs.mkdirSync(path.dirname(STATE_PATH), { recursive: true });
     const tmp = STATE_PATH + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify({ scores: scores.slice(0, SCORE_LIMIT) }));
+    fs.writeFileSync(tmp, JSON.stringify({ scores: scores.slice(0, SCORE_LIMIT) }),
+      { mode: 0o600 });
+    fs.chmodSync(tmp, 0o600);
     fs.renameSync(tmp, STATE_PATH);
   } catch (e) {
     log('score store write failed');

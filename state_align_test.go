@@ -169,3 +169,31 @@ func TestCacheBothPresentIdenticalRemoved(t *testing.T) {
 		t.Fatalf("legacy backup created for identical cache")
 	}
 }
+
+// The leaderboard is owner-only like its neighbouring state files:
+// created 0600, and a group-writable board from an older install is
+// tightened on load.
+func TestLeaderboardFileMode0600(t *testing.T) {
+	dir := t.TempDir()
+	s := &runtimeState{runtimeDir: dir}
+	_ = s.driftState()
+	info, err := os.Stat(filepath.Join(dir, driftlineStateFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0600 {
+		t.Fatalf("leaderboard mode = %o, want 600", info.Mode().Perm())
+	}
+	if err := os.Chmod(filepath.Join(dir, driftlineStateFile), 0660); err != nil {
+		t.Fatal(err)
+	}
+	s2 := &runtimeState{runtimeDir: dir}
+	_ = s2.driftState()
+	info, err = os.Stat(filepath.Join(dir, driftlineStateFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0600 {
+		t.Fatalf("tightened leaderboard mode = %o, want 600", info.Mode().Perm())
+	}
+}

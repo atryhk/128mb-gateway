@@ -15,6 +15,7 @@ let players = 0;
 const SCORE_FILE = path.join(__dirname, '.local', 'state', 'driftline.json');
 let scores = (() => {
   try {
+    fs.chmodSync(SCORE_FILE, 0o600);
     const rows = JSON.parse(fs.readFileSync(SCORE_FILE, 'utf-8')).scores || [];
     return rows.map((r) => ({ name: String(r.name),
       score: parseInt(r.score, 10) || 0, at: parseInt(r.at, 10) || 0 }));
@@ -23,7 +24,9 @@ let scores = (() => {
     try {
       fs.mkdirSync(path.dirname(SCORE_FILE), { recursive: true, mode: 0o700 });
       if (!fs.existsSync(SCORE_FILE)) {
-        fs.writeFileSync(SCORE_FILE, JSON.stringify({ scores: [] }) + '\n');
+        fs.writeFileSync(SCORE_FILE, JSON.stringify({ scores: [] }) + '\n',
+          { mode: 0o600 });
+        fs.chmodSync(SCORE_FILE, 0o600);
       }
     } catch (ignored) { /* 落盘失败不影响游戏 */ }
     return [];
@@ -35,7 +38,9 @@ function saveScores() {
   try {
     fs.mkdirSync(path.dirname(SCORE_FILE), { recursive: true, mode: 0o700 });
     fs.writeFileSync(SCORE_FILE + '.tmp',
-      JSON.stringify({ scores: scores.slice(0, 100) }) + '\n');
+      JSON.stringify({ scores: scores.slice(0, 100) }) + '\n',
+      { mode: 0o600 });
+    fs.chmodSync(SCORE_FILE + '.tmp', 0o600);
     fs.renameSync(SCORE_FILE + '.tmp', SCORE_FILE);
   } catch (e) { /* 落盘失败不影响游戏 */ }
 }

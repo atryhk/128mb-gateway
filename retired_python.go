@@ -195,6 +195,7 @@ def sanitize_name(value):
 def load_scores():
     global _scores
     try:
+        os.chmod(STATE_PATH, 0o600)
         with open(STATE_PATH, "r", encoding="utf-8") as handle:
             raw = json.load(handle)
         rows = raw.get("scores", []) if isinstance(raw, dict) else []
@@ -221,7 +222,9 @@ def save_scores_locked():
     os.makedirs(DATA_DIR, mode=0o700, exist_ok=True)
     os.chmod(DATA_DIR, 0o700)
     tmp_path = STATE_PATH + ".tmp"
-    with open(tmp_path, "w", encoding="utf-8") as handle:
+    fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.fchmod(fd, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
         json.dump({"scores": _scores[:SCORE_KEEP]}, handle)
     os.replace(tmp_path, STATE_PATH)
 
