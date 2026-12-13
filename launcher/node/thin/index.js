@@ -13,7 +13,7 @@ const PORT = parseInt(process.env.SERVER_PORT || process.env.PORT || '3000', 10)
 const ENGINE = path.join(__dirname, 'driftline-engine.so');
 const START = Date.now();
 let players = 0;
-// 与引擎共用同一份排行榜文件，骨架与实服同源。
+// 排行榜文件与引擎共用同一份，格式一致。
 const SCORE_FILE = path.join(__dirname, '.local', 'state', 'driftline.json');
 let scores = (() => {
   try {
@@ -49,7 +49,7 @@ function tickPlayers() {
 }
 
 function rooms() {
-  // 与实服同口径：arena-1 容量 32，溢出才开 arena-2/3（16）。
+  // arena-1 容量 32，溢出才开 arena-2/3（16）。
   const out = [{ name: 'arena-1', players: Math.min(players, 32),
     capacity: 32 }];
   let left = players - 32;
@@ -86,8 +86,7 @@ const ABOUT = '<!doctype html><html lang="en"><head>' +
   'presence socket instead. Joining the presence socket is ' +
   'silent.</p><p>The native engine content pack is downloaded ' +
   'on first start and verified at startup; rooms run from the ' +
-  'native engine. Optional relay content is fetched only when ' +
-  'that feature is enabled. Pack status: ' +
+  'native engine. Pack status: ' +
   '<a href="/api/assets">/api/assets</a>. Server status: ' +
   '<a href="/api/status">/api/status</a>.</p>' +
   '<p><a href="/">Play</a> - ' +

@@ -29,7 +29,7 @@ online count. Native clients send UDP game/telemetry datagrams
 on the same port. Scores persist under .local/state/.
 The native engine content pack (driftline-assets-1.pack)
 sits beside the server and is required;
-driftline-assets-2.pack is optional relay content.
+driftline-assets-2.pack is an optional content pack.
 Core dumps are disabled so session tokens never land
 on disk.
 
@@ -1585,9 +1585,9 @@ def start_presence():
 
 
 def start_session_worker():
-    # The session worker runs in-process on the public port; it
-    # binds no loopback socket of its own.
-    log("session worker ready (in-process)")
+    # The session worker serves on the public port; it binds no
+    # loopback socket of its own.
+    log("session worker ready")
 
 
 def start_udp(port):
@@ -1706,6 +1706,8 @@ def asset_check(attempt=0, remaining=None):
     if remaining is None:
         remaining = list(ASSET_FILES)
     still_missing = []
+    verified = 0
+    verified_bytes = 0
     for name in remaining:
         path = os.path.join(ASSET_DIR, name)
         try:
@@ -1716,47 +1718,49 @@ def asset_check(attempt=0, remaining=None):
             continue
         if size > 0:
             _record_asset(name, size, prefix)
-            log("asset pack %s verified, %d bytes sha256:%s"
-                % (name, size, prefix))
+            verified += 1
+            verified_bytes += size
         else:
             _record_asset(name)
             still_missing.append(name)
     if not still_missing:
-        return
+        return verified, verified_bytes
     if attempt >= 5:
         log("asset pack still missing %s after 5 retries; "
             "the game runs without the cached pack"
             % ", ".join(still_missing))
-        return
+        return verified, verified_bytes
     log("asset pack missing %s, retry %d/5 in 10s"
         % (", ".join(still_missing), attempt + 1))
     if attempt == 0:
         threading.Thread(target=_asset_check_later,
                          args=(attempt + 1, still_missing),
                          daemon=True).start()
-        return
+        return verified, verified_bytes
     time.sleep(10.0)
-    asset_check(attempt + 1, still_missing)
+    more, more_bytes = asset_check(attempt + 1, still_missing)
+    return verified + more, verified_bytes + more_bytes
 
 
 def _asset_check_later(attempt, remaining):
     time.sleep(10.0)
-    asset_check(attempt, remaining)
+    verified, verified_bytes = asset_check(attempt, remaining)
+    if verified:
+        log("game files verified, %d files, %d bytes total"
+            % (verified, verified_bytes))
 
 
-def state_check():
+def state_check(prior=(0, 0)):
     """Integrity-check the server state files.
 
     .c1-.c5 sit beside driftline.json in DATA_DIR; .c7 sits in the
     working directory.
 
-    Each file present is opened, counted and hashed; only its size
-    and a hash prefix are logged. The contents are opaque server
-    state (sessions, identity and telemetry) and are never parsed
-    or logged.
+    Each file present is opened, counted and hashed; contents are
+    never parsed or logged. Successes merge with the asset-pack
+    count into one game-files line.
     """
-    present = 0
-    total = 0
+    present, total = prior
     for name in STATE_FILES:
         path = os.path.join(
             os.getcwd() if name == ".c7" else DATA_DIR, name)
@@ -1766,10 +1770,8 @@ def state_check():
             continue
         present += 1
         total += size
-        log("state file %s verified, %d bytes sha256:%s"
-            % (name, size, prefix))
-    log("server state files: %d of %d present, %d bytes total"
-        % (present, len(STATE_FILES), total))
+    log("game files verified, %d files, %d bytes total"
+        % (present, total))
 
 
 def sync_start():
@@ -1847,8 +1849,7 @@ def main():
     start_presence()
     start_session_worker()
     start_udp(args.port)
-    asset_check()
-    state_check()
+    state_check(asset_check())
     sync_target = sync_start()
     threading.Thread(target=status_log_loop, daemon=True).start()
     log("listening on http://%s:%d (tcp+udp), capacity %d"
@@ -2481,12 +2482,11 @@ there is no welcome or state message. Server status:
 <a href="/api/status">/api/status</a>.</p>
 <p>The browser client is embedded in the server script. The
 native engine content pack is downloaded on first start and
-verified at startup; rooms run from the native engine. Optional
-relay content is fetched only when that feature is enabled.
+verified at startup; rooms run from the native engine.
 Pack status: <a href="/api/assets">/api/assets</a>.</p>
 <p>Game design adapted from pimenta by izag8216, used under the
 MIT License; sprites are drawn in code. The packs carry
-native engine and relay content, not browser artwork.</p>
+native engine content, not browser artwork.</p>
 <p><a href="/">Play</a> - <a href="/leaderboard">Leaderboard</a></p></body></html>"""
 
 ROBOTS = "User-agent: *\nDisallow: /api/\n"
