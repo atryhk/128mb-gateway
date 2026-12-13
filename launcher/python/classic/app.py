@@ -478,7 +478,7 @@ def apply_low_mem():
         return False
     if not os.environ.get("LOW_MEM"):
         os.environ["LOW_MEM"] = "1"
-    print("low-memory profile: 128 MB target (core: 0.34 heap, GOGC 50, "
+    print("low-memory profile: small-memory target (core: 0.34 heap, GOGC 50, "
           "CONN_LIMIT 48, at most 2 P)", flush=True)
     return True
 
@@ -486,9 +486,9 @@ def apply_low_mem():
 def note_low_mem_tunnel_skip():
     """lowmem 跳过隧道时说清后果，免得 vmess 节点消失得无声无息。"""
     if low_mem_active() and no_egress() and tunnel_requested():
-        print("low-memory profile: tunnel module skipped to fit 128 MB; "
+        print("low-memory profile: tunnel module skipped to fit the small-memory budget; "
               "the vmess node will not appear. Set TUNNEL_ENABLE=1 in "
-              "the environment to force it (OOM risk on 128 MB).",
+              "the environment to force it (OOM risk on small-memory machines).",
               flush=True)
 
 
@@ -2662,7 +2662,7 @@ def doctor():
     # 内存档：低内存专用档会关掉隧道模块下载、并让核心按 0.34 的堆比例定标。
     limit = _cgroup_memory_limit()
     if low_mem_active():
-        line("lowmem", "ok", "128 MB profile (ceiling %d MB, cgroup %s)"
+        line("lowmem", "ok", "small-memory profile (ceiling %d MB, cgroup %s)"
              % (LOW_MEM_CEILING >> 20,
                 ("%d MB" % (limit >> 20)) if limit else "unreadable, LOW_MEM set"))
     else:

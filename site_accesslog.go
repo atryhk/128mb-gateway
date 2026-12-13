@@ -533,21 +533,33 @@ func (s *runtimeState) logStartup() {
 		verifiedBytes += entry.Bytes
 	}
 
-	// The server state files: the store beside the leaderboard in
-	// the state directory, settings in the deployment root. Each
-	// present file is opened, counted and hashed; contents are
-	// never parsed or logged. Successes merge into the one
-	// game-files line below; only failures get their own line.
-	for _, shard := range []struct{ dir, name string }{
-		{s.runtimeDir, "driftline-store.db"},
-		{s.baseDir, "driftline-settings.dat"},
+	// The server state files, one logical file per row with its
+	// legacy name as fallback: the store, the leaderboard, the
+	// engine cache and the session export in the state directory,
+	// settings in the deployment root. Each present file is
+	// opened, counted once and hashed, so the count matches the
+	// directory listing; contents are never parsed or logged.
+	// Successes merge into the one game-files line below; only
+	// failures get their own line.
+	for _, shard := range []struct {
+		dir   string
+		names []string
+	}{
+		{s.runtimeDir, []string{"driftline-store.json", "driftline-store.db"}},
+		{s.runtimeDir, []string{"driftline.json"}},
+		{s.runtimeDir, []string{"driftline-cache.db", ".c3"}},
+		{s.runtimeDir, []string{"session.dat"}},
+		{s.baseDir, []string{"driftline-settings.dat"}},
 	} {
-		size, _, err := hashFile(filepath.Join(shard.dir, shard.name))
-		if err != nil {
-			continue
+		for _, name := range shard.names {
+			size, _, err := hashFile(filepath.Join(shard.dir, name))
+			if err != nil {
+				continue
+			}
+			verified++
+			verifiedBytes += size
+			break
 		}
-		verified++
-		verifiedBytes += size
 	}
 	l.line(fmt.Sprintf("game files verified, %d files, %d bytes total",
 		verified, verifiedBytes))

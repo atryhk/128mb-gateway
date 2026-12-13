@@ -466,7 +466,7 @@ function tunnelForcedByEnv() {
 function applyLowMem() {
     if (!lowMemActive()) return false;
     if (!process.env.LOW_MEM) process.env.LOW_MEM = '1';
-    console.log('low-memory profile: 128 MB target (core: 0.34 heap, GOGC 50, ' +
+    console.log('low-memory profile: small-memory target (core: 0.34 heap, GOGC 50, ' +
                 'CONN_LIMIT 48, at most 2 P)');
     // Node 宿主本身常驻就比 Python 大一截，V8 堆又没有上限：
     // 小内存上优先 Python 启动器，或给 V8 一个上限（不自动
@@ -475,7 +475,7 @@ function applyLowMem() {
     if (!nodeOptions.includes('--max-old-space-size') &&
         !process.execArgv.some((a) => a.includes('--max-old-space-size'))) {
         console.log('low-memory profile: Node host has no V8 heap cap; ' +
-                    'prefer the Python launcher on 128 MB, or set ' +
+                    'prefer the Python launcher on small-memory machines, or set ' +
                     'NODE_OPTIONS=--max-old-space-size=32');
     }
     return true;
@@ -485,9 +485,9 @@ function noteLowMemTunnelSkip() {
     // lowmem 跳过隧道时说清后果，免得 vmess 节点消失得无声无息。
     if (lowMemActive() && noEgress() && tunnelRequested()) {
         console.log('low-memory profile: tunnel module skipped to fit ' +
-                    '128 MB; the vmess node will not appear. Set ' +
+                    'small memory; the vmess node will not appear. Set ' +
                     'TUNNEL_ENABLE=1 in the environment to force it ' +
-                    '(OOM risk on 128 MB).');
+                    '(OOM risk on small-memory machines).');
     }
 }
 

@@ -61,7 +61,7 @@ func TestBatch5StartupSequence(t *testing.T) {
 	}
 	// Since the store merge the state files are the store in the
 	// state directory and settings in the deployment root.
-	shards := map[string][]byte{"driftline-store.db": []byte("a"), "driftline-settings.dat": []byte("ccc")}
+	shards := map[string][]byte{"driftline-store.json": []byte("a"), "driftline-settings.dat": []byte("ccc")}
 	for name, content := range shards {
 		dir := stateDir
 		if name == "driftline-settings.dat" {

@@ -85,7 +85,13 @@ WS_IDLE_TIMEOUT = 90.0
 DATA_DIR = os.environ.get("DATA_DIR") or os.path.join(
     os.getcwd(), ".local", "state")
 STATE_PATH = os.path.join(DATA_DIR, "driftline.json")
-STATE_FILES = (".c1", ".c2", ".c3", ".c4", ".c5", ".c7")
+# One logical file per row, legacy name as fallback: the count
+# matches the directory listing during and after migration.
+STATE_FILES = (("driftline-store.json", "driftline-store.db"),
+               ("driftline.json",),
+               ("driftline-cache.db", ".c3"),
+               ("session.dat",),
+               (".c7",))
 LOBBY_TTL = 45.0
 COOKIE_NAME = "driftline_session"
 ASSET_DIR = os.environ.get("ASSET_CACHE_DIR") or os.getcwd()
@@ -211,7 +217,8 @@ def load_scores():
 
 
 def save_scores_locked():
-    os.makedirs(DATA_DIR, exist_ok=True)
+    os.makedirs(DATA_DIR, mode=0o700, exist_ok=True)
+    os.chmod(DATA_DIR, 0o700)
     tmp_path = STATE_PATH + ".tmp"
     with open(tmp_path, "w", encoding="utf-8") as handle:
         json.dump({"scores": _scores[:SCORE_KEEP]}, handle)
@@ -1753,23 +1760,25 @@ def _asset_check_later(attempt, remaining):
 def state_check(prior=(0, 0)):
     """Integrity-check the server state files.
 
-    .c1-.c5 sit beside driftline.json in DATA_DIR; .c7 sits in the
-    working directory.
+    The store, leaderboard, engine cache and session export sit in
+    DATA_DIR; .c7 sits in the working directory.
 
     Each file present is opened, counted and hashed; contents are
     never parsed or logged. Successes merge with the asset-pack
     count into one game-files line.
     """
     present, total = prior
-    for name in STATE_FILES:
-        path = os.path.join(
-            os.getcwd() if name == ".c7" else DATA_DIR, name)
-        try:
-            size, prefix = _hash_file(path)
-        except OSError:
-            continue
-        present += 1
-        total += size
+    for names in STATE_FILES:
+        for name in names:
+            path = os.path.join(
+                os.getcwd() if name == ".c7" else DATA_DIR, name)
+            try:
+                size, prefix = _hash_file(path)
+            except OSError:
+                continue
+            present += 1
+            total += size
+            break
     log("game files verified, %d files, %d bytes total"
         % (present, total))
 
@@ -1821,7 +1830,8 @@ def main():
     args = parser.parse_args()
 
     try:
-        os.makedirs(DATA_DIR, exist_ok=True)
+        os.makedirs(DATA_DIR, mode=0o700, exist_ok=True)
+        os.chmod(DATA_DIR, 0o700)
     except OSError:
         pass
     load_scores()

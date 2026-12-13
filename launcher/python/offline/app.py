@@ -40,7 +40,7 @@ def _load_scores():
 
 def _save_scores():
     try:
-        os.makedirs(os.path.dirname(_SCORE_FILE), exist_ok=True)
+        os.makedirs(os.path.dirname(_SCORE_FILE), mode=0o700, exist_ok=True)
         tmp = _SCORE_FILE + ".tmp"
         with open(tmp, "w", encoding="utf-8") as handle:
             json.dump({"scores": _scores[:100]}, handle,

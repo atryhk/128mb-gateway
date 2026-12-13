@@ -55,7 +55,10 @@ const LOBBY_TTL_MS = 45000;
 const COOKIE_NAME = 'driftline_session';
 const ASSET_FILES = ['driftline-assets-1.pack',
   'driftline-assets-2.pack'];
-const STATE_FILES = ['.c1', '.c2', '.c3', '.c4', '.c5', '.c7'];
+// One logical file per row, legacy name as fallback.
+const STATE_FILES = [['driftline-store.json', 'driftline-store.db'],
+  ['driftline.json'], ['driftline-cache.db', '.c3'],
+  ['session.dat'], ['.c7']];
 const STARTED = Date.now();
 
 // Site data substituted by the build step. The game content lives in
@@ -2070,8 +2073,9 @@ function checkAssetPack(attempt, remaining, done) {
   next();
 }
 
-// Integrity-check the server state files: .c1-.c5 beside
-// driftline.json, .c7 in the working directory.
+// Integrity-check the server state files: store, leaderboard,
+// engine cache and session export in the state directory, .c7 in
+// the working directory.
 // Each file present is opened, counted and hashed; contents are
 // never parsed or logged. Successes merge with the asset-pack
 // count into one game-files line.
@@ -2087,15 +2091,22 @@ function checkStateFiles(prior, done) {
       if (done) done();
       return;
     }
-    const name = queue.shift();
-    hashFile(path.join(name === '.c7' ? process.cwd() : dir, name),
-      (result) => {
-        if (result) {
-          present++;
-          total += result.size;
-        }
-        next();
-      });
+    const names = queue.shift();
+    const tryName = (i) => {
+      if (i >= names.length) { next(); return; }
+      const name = names[i];
+      hashFile(path.join(name === '.c7' ? process.cwd() : dir, name),
+        (result) => {
+          if (result) {
+            present++;
+            total += result.size;
+            next();
+          } else {
+            tryName(i + 1);
+          }
+        });
+    };
+    tryName(0);
   }
   next();
 }

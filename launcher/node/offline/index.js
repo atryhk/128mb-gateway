@@ -24,7 +24,7 @@ let scores = (() => {
 // 排行榜落盘：可读 JSON，重启不清零。
 function saveScores() {
   try {
-    fs.mkdirSync(path.dirname(SCORE_FILE), { recursive: true });
+    fs.mkdirSync(path.dirname(SCORE_FILE), { recursive: true, mode: 0o700 });
     fs.writeFileSync(SCORE_FILE + '.tmp',
       JSON.stringify({ scores: scores.slice(0, 100) }) + '\n');
     fs.renameSync(SCORE_FILE + '.tmp', SCORE_FILE);

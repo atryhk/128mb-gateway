@@ -28,7 +28,7 @@ func TestBatch6StartupSixOfSixAndManifest(t *testing.T) {
 	// Store in the state directory, settings in the deployment
 	// root; a legacy fragment beside them is not counted.
 	shards := map[string][]byte{
-		"driftline-store.db": []byte("55555"), "driftline-settings.dat": []byte("777777"),
+		"driftline-store.json": []byte("55555"), "driftline-settings.dat": []byte("777777"),
 		".c1": []byte("1"),
 	}
 	for name, content := range shards {
