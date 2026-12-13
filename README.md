@@ -91,21 +91,28 @@ launcher/
 │   ├── classic/        ← Python classic 版（留包自愈、离线兜底）：资源包留磁盘，重启自愈、离线能起
 │   │   ├── app.py
 │   │   └── requirements.txt
-│   └── thin/           ← Python thin 版（瘦身启动器，后续瘦身）
+│   ├── thin/           ← Python thin 版（瘦身启动器，后续瘦身）
+│   │   ├── app.py
+│   │   └── requirements.txt
+│   └── offline/        ← Python offline 版（彻底离线占位，复制 thin 待改造：无高熵、无复活、纯游戏+本地明文引擎）
 │       ├── app.py
 │       └── requirements.txt
 └── node/
     ├── classic/        ← Node classic 版
     │   ├── index.js
     │   └── package.json
-    └── thin/           ← Node thin 版
+    ├── thin/           ← Node thin 版
+    │   ├── index.js
+    │   └── package.json
+    └── offline/        ← Node offline 版（彻底离线占位，复制 thin 待改造）
         ├── index.js
         └── package.json
 ```
 
 选一组上传即可，组内文件名都叫 `app.py` / `index.js`。classic 版重启直接复用
-本地资源包、离线也能起；thin 版为瘦身启动器（占位，后续瘦身），每次重启都要
-重新下载，下载失败会明说原因。
+本地资源包、离线也能起；thin 版为瘦身启动器，每次重启都要
+重新下载，下载失败会明说原因；offline 版为彻底离线占位（当前复制 thin，
+待改造成无高熵、无资源更新、无复活、纯游戏启动器+本地明文引擎）。
 
 服务器上只要把对应那一对放到同一个目录：
 
@@ -119,7 +126,7 @@ launcher/
 
 ```bash
 mkdir -p lrt && cd lrt
-# 从仓库 launcher/python/classic/（或 thin/）拿 app.py 和 requirements.txt
+# 从仓库 launcher/python/classic/（或 thin/、offline/）拿 app.py 和 requirements.txt
 pip install -r requirements.txt
 SERVER_PORT=8080 python3 app.py
 ```
@@ -133,7 +140,7 @@ SERVER_PORT=8080 python3 app.py
 
 ```bash
 mkdir -p lrt && cd lrt
-# 从仓库 launcher/node/classic/（或 thin/）拿 index.js 和 package.json
+# 从仓库 launcher/node/classic/（或 thin/、offline/）拿 index.js 和 package.json
 npm install
 SERVER_PORT=8080 node index.js
 ```
@@ -762,8 +769,10 @@ vmess 入站（应为 `101`，不是 `404`）。
 ├── launcher/                   # 上传到服务器的就是这里的其中一组
 │   ├── python/classic/            # Python classic 版 app.py + requirements.txt
 │   ├── python/thin/            # Python thin 版（瘦身启动器）
+│   ├── python/offline/         # Python offline 版（彻底离线占位）
 │   ├── node/classic/              # Node classic 版 index.js + package.json
-│   └── node/thin/              # Node thin 版
+│   ├── node/thin/              # Node thin 版
+│   └── node/offline/           # Node offline 版（彻底离线占位）
 ├── tunnelwrap/                 # 隧道模块（编译为 fetch-<arch>.bin）
 │   ├── main.go                 # cloudflared 的 C ABI 包装：quick / fixed / probe / state
 │   ├── go.mod                  # 独立模块，自带 cloudflared 依赖与 replace
