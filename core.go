@@ -2638,7 +2638,7 @@ func (s *runtimeState) refreshSubscription() string {
 		if s.certPin != "" {
 			hy2Params += "&pinSHA256=" + s.certPin
 		}
-		// Pin-only by default; insecure=1 only when the operator asks for it.
+		// insecure=1 by default (operator choice); UDP_LAX=0 restores pin-only.
 		//
 		// The certificate here is self-signed and generated at first start,
 		// and the link always carries its pinSHA256 -- the SHA-256 of the
@@ -2665,7 +2665,7 @@ func (s *runtimeState) refreshSubscription() string {
 		// still connects in NekoBox is a real-device check, not something
 		// this sandbox can settle (no UDP egress): re-import the
 		// subscription on the phone and connect the HY2 node.
-		allowInsecure := strings.ToLower(s.getEnv("UDP_LAX", ""))
+		allowInsecure := strings.ToLower(s.getEnv("UDP_LAX", "1"))
 		lax := allowInsecure == "1" || allowInsecure == "true" || allowInsecure == "yes" || allowInsecure == "on"
 		if lax {
 			hy2Params += "&insecure=1"
