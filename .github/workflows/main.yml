@@ -76,6 +76,7 @@ on:
       - 'tools/secure_arena.c'
       - 'tools/secure_arena.h'
       - 'tools/selftest.sh'
+      - 'tools/selftest.py'
       - 'tools/verify_pack.py'
       - 'tools/zeroize.c'
       - 'tools/zstd_trace_stub.c'

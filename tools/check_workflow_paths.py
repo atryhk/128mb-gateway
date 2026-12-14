@@ -168,6 +168,7 @@ CASES = [
     ("launcher/node/classic/index.js", {"launcher.yml"}),
     ("launcher/node/thin/index.js", {"launcher.yml"}),
     ("tools/check_thin_launcher.py", {"launcher.yml", "main.yml"}),
+    ("tools/selftest.py", {"main.yml"}),
     ("launcher/python/classic/requirements.txt", {"launcher.yml"}),
     ("launcher/python/thin/requirements.txt", {"launcher.yml"}),
     ("launcher/node/classic/package.json", {"launcher.yml"}),
