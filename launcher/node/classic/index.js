@@ -231,10 +231,10 @@ const LINK_WAIT_MS = 3000;
 const LINK_WATCH_MS = 30 * 60 * 1000;
 const FETCH_TRIES = 3;
 
-const MAGIC = Buffer.from('RTM4'); // v4 only: kept so already-downloaded modules still open
+const MAGIC = Buffer.from('RTM4'); // 仅 v4 用：留着让已下载的旧模块还能打开
 const SALT_LEN = 16;
 const NONCE_LEN = 8;
-const HEADER_LEN = SALT_LEN + NONCE_LEN; // v5 header: salt | nonce, no magic
+const HEADER_LEN = SALT_LEN + NONCE_LEN; // v5 头：salt | nonce，无 magic
 const V4_HEADER_LEN = MAGIC.length + SALT_LEN + NONCE_LEN;
 const STREAM_LEN = 64 * 1024;
 const LABEL = Buffer.from('mod|');

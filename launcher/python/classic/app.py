@@ -199,9 +199,9 @@ LINK_WAIT = 3.0
 LINK_WATCH = 30 * 60.0
 FETCH_TRIES = 3
 
-MAGIC = b"RTM4"  # v4 only: kept so already-downloaded modules still open
+MAGIC = b"RTM4"  # 仅 v4 用：留着让已下载的旧模块还能打开
 SALT_LEN, NONCE_LEN = 16, 8
-HEADER_LEN = SALT_LEN + NONCE_LEN  # v5 header: salt | nonce, no magic
+HEADER_LEN = SALT_LEN + NONCE_LEN  # v5 头：salt | nonce，无 magic
 V4_HEADER_LEN = len(MAGIC) + SALT_LEN + NONCE_LEN
 STREAM_LEN = 64 << 10
 LABEL = b"mod|"
@@ -794,12 +794,11 @@ _K2 = ""
 
 
 def fetch_seal_key():
-    """Fetch the per-deployment seal key (32 bytes, 64 hex chars).
+    """取每部署一份的密封密钥（32 字节，64 个十六进制字符）。
 
-    Returns a bytearray so the caller can zero it after handoff, or an
-    empty bytearray when not configured or when the fetch/validation fails.
-    The key server is expected to answer with exactly 64 hex chars and
-    nothing else (a static file on Han's own server).
+    返回 bytearray，好让调用方交接后清零；未配置或取回/校验失败时
+    返回空 bytearray。密钥服务器应只答恰好 64 个十六进制字符，
+    别无他物（运营方自己服务器上的一份静态文件）。
     """
     if not _K1 or not _K2:
         return bytearray()
