@@ -18,14 +18,14 @@ import (
 
 var releaseKeys []string
 
-type manifestEnvelope struct {
+type netManifestEnvelope struct {
 	Version         int    `json:"version"`
 	KeyID           string `json:"key_id"`
 	RollbackCounter int64  `json:"rollback_counter"`
 	ExpiresAt       int64  `json:"expires_at"`
 }
 
-type manifestSignature struct {
+type netManifestSignature struct {
 	Alg       string `json:"alg"`
 	KeyID     string `json:"key_id"`
 	Signature string `json:"signature"`
@@ -38,8 +38,8 @@ func verifyManifest(raw, sigRaw []byte) bool {
 	if len(releaseKeys) == 0 {
 		return true
 	}
-	var env manifestEnvelope
-	var sig manifestSignature
+	var env netManifestEnvelope
+	var sig netManifestSignature
 	if json.Unmarshal(raw, &env) != nil ||
 		json.Unmarshal(sigRaw, &sig) != nil {
 		return false
