@@ -303,9 +303,9 @@ def main():
         as_tag = os.environ.get("AS_TAG", "").strip()
         region = region_from_tag(as_tag)
         if region:
-            if not args.disable_argo and node.get("ps") != region + "-VMESS":
+            if not args.disable_argo and node.get("ps") != region + "-VMESS-fallback":
                 raise SystemExit("vmess title is %r, expected %r"
-                                 % (node.get("ps"), region + "-VMESS"))
+                                 % (node.get("ps"), region + "-VMESS-fallback"))
             for proto in ("REALITY", "HY2"):
                 if (region + "-" + proto) not in decoded:
                     raise SystemExit("node titles are missing region prefix %r"
