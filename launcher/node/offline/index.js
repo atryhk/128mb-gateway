@@ -239,6 +239,18 @@ function serveGame() {
       send(GAME_CSS, 'text/css; charset=utf-8');
     } else if (req.url === '/assets/game.js') {
       send(GAME_JS, 'text/javascript; charset=utf-8');
+    } else if (req.url === '/assets/arena.css' ||
+        req.url === '/assets/arena.js') {
+      try {
+        const data = fs.readFileSync(path.join(__dirname, 'assets',
+          req.url.split('/').pop()));
+        send(data, req.url.endsWith('.css')
+          ? 'text/css; charset=utf-8'
+          : 'text/javascript; charset=utf-8');
+      } catch (e) {
+        res.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(NOT_FOUND);
+      }
     } else if (req.url === '/assets/arena.json') {
       send(ARENA_JSON);
     } else if (req.url === '/admin') {

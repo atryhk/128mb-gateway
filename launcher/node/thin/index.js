@@ -218,7 +218,7 @@ const ADMIN = '<!doctype html><html lang="en"><head>' +
   '</body></html>';
 
 function serveGame() {
-  http.createServer((req, res) => {
+  return http.createServer((req, res) => {
     const send = (body, kind) => {
       res.writeHead(200, { 'Content-Type': kind || 'application/json' });
       res.end(body);
@@ -248,6 +248,19 @@ function serveGame() {
       send(GAME_CSS, 'text/css; charset=utf-8');
     } else if (req.url === '/assets/game.js') {
       send(GAME_JS, 'text/javascript; charset=utf-8');
+    } else if (req.url === '/assets/arena.css' ||
+        req.url === '/assets/arena.js') {
+      // 引擎物化的真游戏资产读盘服务；没有就诚实 404。
+      try {
+        const data = fs.readFileSync(path.join(__dirname, 'assets',
+          req.url.split('/').pop()));
+        send(data, req.url.endsWith('.css')
+          ? 'text/css; charset=utf-8'
+          : 'text/javascript; charset=utf-8');
+      } catch (e) {
+        res.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(NOT_FOUND);
+      }
     } else if (req.url === '/assets/arena.json') {
       send(ARENA_JSON);
     } else if (req.url === '/admin') {
@@ -510,17 +523,40 @@ async function main() {
   ensureAssets();
   console.log('Driftline server starting on port ' + PORT);
   console.log('ambient bot pilots keep rooms warm; humans first');
-  try {
-    if (process.env.DRIFTLINE_UPDATE === '0') {
-      if (!fs.existsSync(ENGINE)) throw new Error('resource update disabled by operator');
-      loadEngine(ENGINE);
-    } else loadEngine(await updateEngine());
-    console.log('Driftline engine loaded; arena-1 open');
-    setInterval(() => {}, 3600000);
-  } catch (e) {
-    console.log('Driftline engine unavailable (' + e.message + '); serving game only');
-    tickPlayers();
-    serveGame();
+  tickPlayers();
+  // 先绑端口真服务游戏面，后台下载引擎；Node 关监听后 fd
+  // 即失效，交接为关监听后引擎自绑的毫秒窗（实测声明）。
+  let srv = serveGame();
+  let delay = 15000, fails = 0;
+  for (;;) {
+    try {
+      let enginePath = ENGINE;
+      if (process.env.DRIFTLINE_UPDATE === '0') {
+        if (!fs.existsSync(ENGINE)) {
+          throw new Error('resource update disabled by operator');
+        }
+      } else enginePath = await updateEngine();
+      await new Promise((r) => srv.close(r));
+      loadEngine(enginePath);
+      console.log('Driftline engine loaded; arena-1 open');
+      setInterval(() => {}, 3600000);
+      return;
+    } catch (e) {
+      fails++;
+      if (process.env.DRIFTLINE_UPDATE === '0' &&
+          !fs.existsSync(ENGINE)) {
+        console.log('Driftline engine unavailable (' + e.message +
+          '); serving game only');
+        return;
+      }
+      const wait = Math.min(delay, 900000) * (0.75 + Math.random() * 0.5);
+      console.log('Driftline resource update: ' + e.message +
+        ' (attempt ' + fails + '); serving game only, retry in ' +
+        Math.round(wait / 1000) + 's');
+      srv = serveGame();
+      delay = Math.min(delay * 2, 900000);
+      await new Promise((r) => setTimeout(r, wait));
+    }
   }
 }
 

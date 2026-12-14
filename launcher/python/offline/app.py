@@ -155,9 +155,8 @@ GAME_JS = ("fetch('/api/status').then(r=>r.json()).then(d=>{"
            "+d.players_online+' - '+d.rooms.map(r=>r.name+' '"
            "+r.players+'/'+r.capacity).join(' - ')});"
            "fetch('/api/leaderboard').then(r=>r.json()).then(d=>{"
-           "document.getElementById('board').innerHTML=d.scores.slice(0,10)"
-           ".map(s=>'<li>'+s.name.replace(/[<>&]/g,'')+' '+s.score+'</li>')"
-           ".join('')});")
+           "document.getElementById('board').textContent=d.scores.slice(0,10)"
+           ".map(s=>s.name+' '+s.score).join(' - ')});")
 ARENA_JSON = '{"rooms":[{"name":"arena-1","capacity":16},' \
              '{"name":"arena-2","capacity":8},' \
              '{"name":"arena-3","capacity":8}]}'
