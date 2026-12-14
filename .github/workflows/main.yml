@@ -173,6 +173,15 @@ jobs:
         run: |
           set -euo pipefail
           python3 -m pip install --quiet -r tools/requirements-ci.txt -r launcher/python/classic/requirements.txt
+      - name: Honeypot must not log to console (in-console ring only)
+        run: |
+          set -euo pipefail
+          if grep -rnE 'log\.Print(f|ln)?\([^)]*(honeypot|security:)' --include='*.go' . | grep -v '_test.go'; then
+            echo '::error::honeypot/security event written to process console; use consoleLogPush'
+            exit 1
+          fi
+          grep -q '"--metrics", "127.0.0.1:0"' tunnelwrap/main.go
+          grep -q '"--autoupdate-freq", "240000h"' tunnelwrap/main.go
       - name: Launcher syntax and gates
         run: |
           set -euo pipefail
@@ -571,6 +580,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           retention-days: 1
+          compression-level: 0
           # .so/segments 已压缩或高熵，再压纯烧 CPU。
           compression-level: 0
           name: packed-${{ matrix.arch }}
@@ -598,6 +608,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           retention-days: 1
+          compression-level: 0
           name: plain-${{ matrix.arch }}
           path: plain-${{ matrix.arch }}.so
           if-no-files-found: error
@@ -1348,6 +1359,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           retention-days: 1
+          compression-level: 0
           name: helpers
           path: |
             fetch-x86.bin
@@ -1537,6 +1549,7 @@ jobs:
       - name: Publish to the pack repository
         env:
           EDGE_TOKEN: ${{ secrets.EDGE_TOKEN }}
+          MANIFEST_SIGNING_KEY: ${{ secrets.MANIFEST_SIGNING_KEY }}
         run: |
           set -euo pipefail
           if [ -z "${EDGE_TOKEN:-}" ]; then
