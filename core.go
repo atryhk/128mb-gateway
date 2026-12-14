@@ -2892,7 +2892,7 @@ func (s *runtimeState) refreshSubscription() string {
 	}
 	asTag := s.asTagFor(ip)
 
-	var nodes []string
+	var nodeReality, nodeHy2, nodeVmess string
 	if argo != "" && argoLive && reachFormNow.pubWS && s.wsEngineLiveOK() {
 		// add is what the client dials; host and sni are the name it asks for.
 		//
@@ -2913,7 +2913,7 @@ func (s *runtimeState) refreshSubscription() string {
 		}
 		vmess := map[string]interface{}{
 			"v":    "2",
-			"ps":   s.tagName(sTagVmess, asTag),
+			"ps":   s.tagName(sTagVmess+"-fallback", asTag),
 			"add":  addHost,
 			"port": cfPort,
 			"id":   s.uuid,
@@ -2929,15 +2929,15 @@ func (s *runtimeState) refreshSubscription() string {
 			"fp":   "firefox",
 		}
 		jb, _ := json.Marshal(vmess)
-		nodes = append(nodes, sProtoVmess+"://"+base64.StdEncoding.EncodeToString(jb))
+		nodeVmess = sProtoVmess + "://" + base64.StdEncoding.EncodeToString(jb)
 	}
 
 	engineBuilt, liveTCP, liveUDP, _, engineErr := s.engineActual()
 	if reachFormNow.pubTCP && engineLiveOK(engineBuilt, engineErr, liveTCP) {
-		nodes = append(nodes, fmt.Sprintf(
+		nodeReality = fmt.Sprintf(
 			"%s://%s@%s:%d?encryption=none&flow=%s&security=reality&sni=%s&fp=chrome&pbk=%s&sid=%s&spx=%%2F%s&type=tcp&headerType=none#%s",
-			sProtoVless, s.uuid, uriHost, advRealityPort, sFlowVision, s.realitySNI, s.publicKey, s.shortID, s.spx, s.tagName(sTagReality, asTag),
-		))
+			sProtoVless, s.uuid, uriHost, advRealityPort, sFlowVision, s.realitySNI, s.publicKey, s.shortID, s.spx, s.tagName(sTagReality+"-main", asTag),
+		)
 	}
 
 	// Publish the UDP entry regardless of the outbound probe.
@@ -2992,9 +2992,18 @@ func (s *runtimeState) refreshSubscription() string {
 		if lax {
 			hy2Params += "&insecure=1"
 		}
-		nodes = append(nodes, fmt.Sprintf("%s://%s@%s:%d/?%s#%s", sProtoHy2, s.uuid, uriHost, advHy2Port, hy2Params, s.tagName(sTagHy2, asTag)))
+		nodeHy2 = fmt.Sprintf("%s://%s@%s:%d/?%s#%s", sProtoHy2, s.uuid, uriHost, advHy2Port, hy2Params, s.tagName(sTagHy2+"-backup", asTag))
 	}
 
+	// Steering preset: direct TCP first, direct UDP second, tunnel
+	// last; names say main/backup/fallback so clients that sort or
+	// auto-select keep the intended preference.
+	var nodes []string
+	for _, n := range []string{nodeReality, nodeHy2, nodeVmess} {
+		if n != "" {
+			nodes = append(nodes, n)
+		}
+	}
 	encoded := base64.StdEncoding.EncodeToString([]byte(strings.Join(nodes, "\n")))
 	s.mu.Lock()
 	s.cachedSub = encoded

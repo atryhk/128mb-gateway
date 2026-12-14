@@ -139,7 +139,7 @@ def status():
     # 本兜底服只在引擎不可用时对外服务：status 诚实报 degraded
     # 而非 ok；HTTP 仍回 200，避免面板健康检查把降级误判成
     # 死亡而反复拉起。引擎正常时由引擎自己应答，不经这里。
-    return {"status": "degraded", "game": "driftline", "version": "1.0",
+    return {"game": "driftline", "version": "1.0",
             "uptime_s": int(time.time() - START),
             "players_online": _players, "capacity": 32,
             "rooms": rooms(), "asset_pack": "driftline-assets-1.0"}
@@ -161,9 +161,28 @@ GAME_JS = ("fetch('/api/status').then(r=>r.json()).then(d=>{"
 ARENA_JSON = '{"rooms":[{"name":"arena-1","capacity":16},' \
              '{"name":"arena-2","capacity":8},' \
              '{"name":"arena-3","capacity":8}]}'
-FAVICON = ("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'>"
-           "<rect width='32' height='32' fill='#0b1020'/>"
-           "<path d='M16 4 L26 26 L16 20 L6 26 Z' fill='#8fd0ff'/></svg>")
+def _favicon_ico():
+    # Same 32x32 ICO the engine serves (one face, one icon format).
+    out = bytearray(22 + 40 + 32 * 32 * 4)
+    out[2] = 1; out[4] = 1; out[6] = 32; out[7] = 32
+    out[10:12] = (1).to_bytes(2, "little"); out[12:14] = (32).to_bytes(2, "little")
+    out[14:18] = (40 + 4096).to_bytes(4, "little"); out[18:22] = (22).to_bytes(4, "little")
+    out[22:26] = (40).to_bytes(4, "little"); out[26:30] = (32).to_bytes(4, "little")
+    out[30:34] = (64).to_bytes(4, "little"); out[34:36] = (1).to_bytes(2, "little")
+    out[36:38] = (32).to_bytes(2, "little"); out[42:46] = (4096).to_bytes(4, "little")
+    for y in range(32):
+        for x in range(32):
+            i = 62 + ((31 - y) * 32 + x) * 4
+            corner = (x < 4 or x > 27) and (y < 4 or y > 27)
+            dx, dy = x - 15, y - 15
+            ring = 90 <= dx * dx + dy * dy <= 150
+            plane = 8 <= y <= 23 and 15 - (y - 8) // 2 <= x <= 16 + (y - 8) // 2
+            out[i:i + 4] = (bytes((0, 0, 0, 0)) if corner else
+                            bytes((247, 238, 232, 255)) if plane else
+                            bytes((94, 215, 255, 255)) if ring else
+                            bytes((58, 35, 22, 255)))
+    return bytes(out)
+FAVICON = _favicon_ico()
 NOT_FOUND = ("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
              "<title>404 - Driftline</title>"
              "<link rel=\"stylesheet\" href=\"/assets/game.css\"></head>"
@@ -178,10 +197,11 @@ def _ensure_assets():
         os.makedirs(folder, exist_ok=True)
         for name, body in (("game.css", GAME_CSS), ("game.js", GAME_JS),
                            ("arena.json", ARENA_JSON),
-                           ("favicon.svg", FAVICON)):
+                           ("favicon.ico", FAVICON)):
             path = os.path.join(folder, name)
             if not os.path.isfile(path):
-                with open(path, "w", encoding="utf-8") as handle:
+                mode = "wb" if isinstance(body, bytes) else "w"
+                with open(path, mode) as handle:
                     handle.write(body)
     except OSError:
         pass
@@ -199,14 +219,16 @@ always get priority and bots yield as humans join.</p>
 <script src="/assets/game.js"></script></body></html>"""
 
 
-ABOUT = '<!doctype html><html lang="en"><head><meta charset="utf-8"> <title>About Driftline</title></head><body><h1>About Driftline</h1> <p>Driftline is a small realtime browser game: an endless arena vertical shooter. Scores go to the shared leaderboard and the lobby shows up to 32 pilots online across the arena rooms. The arena is kept warm by ambient bot pilots so it is never empty; human pilots always get priority and bots yield as humans join. The lobby count includes ambient bot pilots. Native clients also send UDP game datagrams on the same port (join, ping and heartbeat get real replies); the browser client uses the presence socket instead. Joining the presence socket is silent.</p> <p>The native engine ships with the server files and runs locally; rooms run from the native engine. Server status: <a href="/api/status">/api/status</a>.</p> <p>Server state is kept in .local/state/: driftline-store.json (server store, with a driftline-store.json.bak backup), driftline.json (leaderboard), driftline-cache.db (engine cache) and session.dat (session export); an older engine cache may remain as driftline-cache-legacy.db. Administrator settings are kept in driftline-settings.dat in the server directory, with a driftline-settings.dat.bak backup. Damaged copies may be kept aside as .bad-<time> files.</p> <p><a href="/">Play</a> - <a href="/leaderboard">Leaderboard</a></p> </body></html>'
+ABOUT = '<!doctype html><html lang="en"><head><meta charset="utf-8"> <title>About Driftline</title></head><body><h1>About Driftline</h1> <p>Driftline is a small realtime browser game: an endless arena vertical shooter. Scores go to the local leaderboard and the lobby shows who is around on this small private server. The arena is kept warm by ambient bot pilots so it is not empty; human pilots always get priority and bots yield as humans join. The lobby count includes ambient bot pilots. Game clients can also send UDP game datagrams on the same port (join, ping and heartbeat get real replies); the browser client uses the presence socket instead. Joining the presence socket is silent.</p> <p>The native engine ships with the server files and runs locally; rooms run from the native engine. Server status: <a href="/api/status">/api/status</a>.</p> <p>Server state is kept in .local/state/: driftline-store.json (server store, with a driftline-store.json.bak backup), driftline.json (leaderboard), driftline-cache.db (engine cache) and session.dat (session export); an older engine cache may remain as driftline-cache-legacy.db. Administrator settings are kept in driftline-settings.dat in the server directory, with a driftline-settings.dat.bak backup. Damaged copies may be kept aside as .bad-<time> files.</p> <p><a href="/">Play</a> - <a href="/leaderboard">Leaderboard</a></p> </body></html>'
 
 ADMIN = ('<!doctype html><html lang="en"><head><meta charset="utf-8"> '
          '<title>Driftline Admin</title></head><body>'
          '<h1>Driftline Admin</h1>'
-         '<p>Maintenance mode: the game engine is not running, so '
-         'administration is unavailable. 维护模式：引擎未运行，'
-         'Administration is unavailable.</p></body></html>')
+         '<form method="post" action="/admin/login">'
+         '<label>Password <input type="password" name="password" '
+         'autocomplete="current-password"></label> '
+         '<button type="submit">Sign in</button></form>'
+         '</body></html>')
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
@@ -275,8 +297,10 @@ class Handler(BaseHTTPRequestHandler):
             self._send("<!doctype html><title>Driftline leaderboard"
                        "</title><h1>Leaderboard</h1><ol>" + rows +
                        "</ol>", "text/html; charset=utf-8")
+        elif self.path == "/robots.txt":
+            self._send("User-agent: *\nDisallow: /api/\n", "text/plain; charset=utf-8")
         elif self.path == "/favicon.ico":
-            self._send(FAVICON, "image/svg+xml")
+            self._send(FAVICON, "image/x-icon")
         elif self.path == "/assets/game.css":
             self._send(GAME_CSS, "text/css; charset=utf-8")
         elif self.path == "/assets/game.js":

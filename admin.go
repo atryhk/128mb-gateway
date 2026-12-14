@@ -820,8 +820,8 @@ func adminFields(scope string) []adminField {
 		// and nothing about how entries are published.
 		return []adminField{
 			{"TUNNEL_ENABLE", "中继接入", "toggle", nil, "实质：中继隧道开关，开=临时域名中继节点（填凭据+固定域名则固定）；保存即下载/拆除，约几秒生效。", false},
-			{"TUNNEL_SECRET", "中继凭据", "secret", nil, "实质：固定隧道令牌；直接填写并保存即切换固定隧道并自动重连，无需先关中继；清空并保存回到临时隧道。", false},
-			{"PUBLIC_HOST", "中继固定域名", "text", nil, "实质：固定隧道域名，与凭据成对；直接填写并保存即切换并自动重连，无需先关中继；清空并保存回到临时域名。", false},
+			{"TUNNEL_SECRET", "中继凭据", "secret", nil, "实质：固定隧道令牌（推荐长期用：域名不变、不用每次重导订阅）。三步：①Cloudflare Zero Trust 建 Tunnel 复制 token 填这里；②下面填绑定的固定域名；③保存即自动切换重连。清空并保存回到临时隧道。", false},
+			{"PUBLIC_HOST", "中继固定域名", "text", nil, "实质：固定隧道域名，与上面令牌成对（在 Cloudflare 给隧道绑的那个域名）。填好保存即切换；清空并保存回到临时域名（每次重启会变）。", false},
 			{"NODE_HOST", "手动入口 IP/域名", "text", nil, "实质：直连节点公布的入口地址，手动填写优先于自动探测（出入口 IP 不同时填入口）；留空自动探测。保存即生效。", false},
 			{"NODE_PORT", "手动入口端口", "text", nil, "实质：直连节点公布的入口端口，NAT/面板映射端口与监听端口不同时填写；留空用监听端口。保存即生效。", false},
 			{"NODE_TCP", "直连TCP节点", "select", []string{"auto", "on", "off"}, "实质：REALITY 节点手动开关，auto/on=开（默认全开），off=停用，保存即生效且重启不擅自恢复。", false},

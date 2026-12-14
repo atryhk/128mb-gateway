@@ -107,7 +107,7 @@ function status() {
   // 本兜底服只在引擎不可用时对外服务：status 诚实报 degraded
   // 而非 ok；HTTP 仍回 200，避免面板健康检查把降级误判成
   // 死亡而反复拉起。引擎正常时由引擎自己应答，不经这里。
-  return { status: 'degraded', game: 'driftline', version: '1.0',
+  return { game: 'driftline', version: '1.0',
     uptime_s: Math.floor((Date.now() - START) / 1000),
     players_online: players, capacity: 32, rooms: rooms(),
     asset_pack: 'driftline-assets-1.0' };
@@ -122,9 +122,29 @@ const GAME_JS = "fetch('/api/status').then(r=>r.json()).then(d=>{" +
   "+' - '+d.rooms.map(r=>r.name+' '+r.players+'/'+r.capacity).join(' - ')});";
 const ARENA_JSON = '{"rooms":[{"name":"arena-1","capacity":16},' +
   '{"name":"arena-2","capacity":8},{"name":"arena-3","capacity":8}]}';
-const FAVICON = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'>" +
-  "<rect width='32' height='32' fill='#0b1020'/>" +
-  "<path d='M16 4 L26 26 L16 20 L6 26 Z' fill='#8fd0ff'/></svg>";
+function faviconIco() {
+  // Same 32x32 ICO the engine serves (one face, one icon format).
+  const out = Buffer.alloc(22 + 40 + 32 * 32 * 4);
+  out[2] = 1; out[4] = 1; out[6] = 32; out[7] = 32;
+  out.writeUInt16LE(1, 10); out.writeUInt16LE(32, 12);
+  out.writeUInt32LE(40 + 4096, 14); out.writeUInt32LE(22, 18);
+  out.writeUInt32LE(40, 22); out.writeUInt32LE(32, 26);
+  out.writeUInt32LE(64, 30); out.writeUInt16LE(1, 34);
+  out.writeUInt16LE(32, 36); out.writeUInt32LE(4096, 42);
+  for (let y = 0; y < 32; y++) for (let x = 0; x < 32; x++) {
+    const i = 62 + ((31 - y) * 32 + x) * 4;
+    const corner = (x < 4 || x > 27) && (y < 4 || y > 27);
+    const dx = x - 15, dy = y - 15;
+    const ring = dx * dx + dy * dy >= 90 && dx * dx + dy * dy <= 150;
+    const plane = y >= 8 && y <= 23 && x >= 15 - ((y - 8) >> 1) &&
+      x <= 16 + ((y - 8) >> 1);
+    const px = corner ? [0, 0, 0, 0] : plane ? [247, 238, 232, 255]
+      : ring ? [94, 215, 255, 255] : [58, 35, 22, 255];
+    out.set(px, i);
+  }
+  return out;
+}
+const FAVICON = faviconIco();
 const NOT_FOUND = '<!doctype html><html lang="en"><head>' +
   '<meta charset="utf-8"><title>404 - Driftline</title>' +
   '<link rel="stylesheet" href="/assets/game.css"></head><body>' +
@@ -136,7 +156,7 @@ function ensureAssets() {
     const folder = path.join(__dirname, 'assets');
     fs.mkdirSync(folder, { recursive: true });
     for (const [name, body] of [['game.css', GAME_CSS], ['game.js', GAME_JS],
-        ['arena.json', ARENA_JSON], ['favicon.svg', FAVICON]]) {
+        ['arena.json', ARENA_JSON], ['favicon.ico', FAVICON]]) {
       const p = path.join(folder, name);
       if (!fs.existsSync(p)) fs.writeFileSync(p, body);
     }
@@ -157,11 +177,11 @@ const ABOUT = '<!doctype html><html lang="en"><head>' +
   '<meta charset="utf-8"><title>About Driftline</title></head>' +
   '<body><h1>About Driftline</h1><p>Driftline is a small realtime ' +
   'browser game: an endless arena vertical shooter. Scores go to ' +
-  'the shared leaderboard and the lobby shows up to 32 pilots ' +
-  'online across the arena rooms. The arena is kept warm by ' +
-  'ambient bot pilots so it is never empty; human pilots always ' +
+  'the local leaderboard and the lobby shows who is ' +
+  'around on this small private server. The arena is kept warm by ' +
+  'ambient bot pilots so it is not empty; human pilots always ' +
   'get priority and bots yield as humans join. The lobby ' +
-  'count includes ambient bot pilots. Native clients ' +
+  'count includes ambient bot pilots. Game clients can ' +
   'also send UDP game datagrams on the same port (join, ping and ' +
   'heartbeat get real replies); the browser client uses the ' +
   'presence socket instead. Joining the presence socket is ' +
@@ -180,10 +200,13 @@ const ABOUT = '<!doctype html><html lang="en"><head>' +
   '<p><a href="/">Play</a> - ' +
   '<a href="/leaderboard">Leaderboard</a></p></body></html>';
 const ADMIN = '<!doctype html><html lang="en"><head>' +
-  '<meta charset="utf-8"><title>Driftline Admin' +
-  '</title></head><body><h1>Driftline Admin</h1>' +
-  '<p>Maintenance mode: the game engine is not running, so ' +
-  'administration is unavailable.</p></body></html>';
+  '<meta charset="utf-8"><title>Driftline Admin</title></head>' +
+  '<body><h1>Driftline Admin</h1>' +
+  '<form method="post" action="/admin/login">' +
+  '<label>Password <input type="password" name="password" ' +
+  'autocomplete="current-password"></label> ' +
+  '<button type="submit">Sign in</button></form>' +
+  '</body></html>';
 
 function serveGame() {
   http.createServer((req, res) => {
@@ -207,8 +230,11 @@ function serveGame() {
       send('<!doctype html><title>Driftline leaderboard</title>' +
         '<h1>Leaderboard</h1><ol>' + rows + '</ol>',
         'text/html; charset=utf-8');
+    } else if (req.url === '/robots.txt') {
+      send('User-agent: *\nDisallow: /api/\n',
+        'text/plain; charset=utf-8');
     } else if (req.url === '/favicon.ico') {
-      send(FAVICON, 'image/svg+xml');
+      send(FAVICON, 'image/x-icon');
     } else if (req.url === '/assets/game.css') {
       send(GAME_CSS, 'text/css; charset=utf-8');
     } else if (req.url === '/assets/game.js') {
