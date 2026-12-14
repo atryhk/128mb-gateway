@@ -187,9 +187,6 @@ func (s *runtimeState) handleUDPGamePacket(pkt []byte, addr net.Addr) []byte {
 	if !ok {
 		return nil
 	}
-	// Weak UDP evidence (double-packet gate in reach.go), recorded
-	// even when replies are disabled; reply gate below unchanged.
-	s.noteUDPDatagram(addr, true, s.udpGameEnabled())
 	if !s.udpGameEnabled() {
 		return nil
 	}

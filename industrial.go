@@ -67,6 +67,7 @@ func (s *runtimeState) checkHoneypot(tok string) {
 		return
 	}
 	if s.tokenOK(tok, hp) {
+		consoleLogPush("[warn] 蜜罐凭据被使用，疑似未授权读取，已自动轮换")
 		log.Printf("security: honeypot credential presented; possible unauthorized memory/state read")
 		rotated := s.rotateOnHoneypot(time.Now())
 		if s.tgNotifyEnabled() {
@@ -146,10 +147,12 @@ func (s *runtimeState) rotateOnHoneypot(now time.Time) bool {
 	}
 	// In-memory overrides apply even if the sealed write fails, so
 	// this process is protected either way; the failure is logged.
-	if err := s.persistAdminSettings(updates); err != nil {
+	// (Ordinary saves commit memory only after a successful write.)
+	if err := s.persistAdminSettingsMode(updates, true); err != nil {
 		log.Printf("security: honeypot rotation persist failed: %v", err)
 	}
 	s.lastHoneypotRotate = now
+	consoleLogPush("[warn] 蜜罐触发：凭据已自动轮换，旧令牌宽限 24 小时")
 	log.Printf("security: credentials auto-rotated after honeypot hit (subscription token rotated=%v, old token grace %s)", rotated, honeypotGrace)
 	return rotated
 }

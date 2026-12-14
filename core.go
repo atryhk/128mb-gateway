@@ -105,7 +105,6 @@ type runtimeState struct {
 	argoPort     int
 	inRealPort   int
 	realStand    bool
-	noPublicPort bool
 	subPath      string
 	realitySNI   string
 	hy2SNI       string
@@ -280,6 +279,10 @@ func (s *runtimeState) retireLegacyCache(current string) {
 // unremarkable, while a service announcing itself with a custom format is one
 // grep away from being identified.
 func logf(level, format string, args ...interface{}) {
+	// The console log ring keeps the redacted line even when
+	// stdout stays silent (DEBUG_LOG off): inside the gate the
+	// operator sees recent events, outside nothing changes.
+	consoleLogPush("[" + level + "] " + redact(fmt.Sprintf(format, args...)))
 	if !debugEnabled() {
 		return
 	}
@@ -491,7 +494,8 @@ func (s *runtimeState) getEnv(key, def string) string {
 		names = append(names, extra...)
 	}
 	for _, name := range names {
-		if v := strings.TrimSpace(buildDefaults[name]); v != "" {
+		if raw, _ := buildDefaultValue(name); strings.TrimSpace(raw) != "" {
+			v := strings.TrimSpace(raw)
 			return v
 		}
 	}
@@ -1054,7 +1058,6 @@ func (s *runtimeState) initConfig() error {
 		}
 	}
 	s.port = mainPort
-	s.noPublicPort = strings.EqualFold(s.getEnv(cfgKeyNoPort, "false"), "true") || s.getEnv(cfgKeyNoPort, "") == "1"
 
 	rStr := s.getEnv("TLS_PORT", "")
 	hStr := s.getEnv("UDP_PORT", "")
@@ -2233,23 +2236,21 @@ func (s *runtimeState) rebuildArgoInbound(wantLive bool) {
 
 func (s *runtimeState) subscriptionURL() string {
 	s.mu.RLock()
-	host := strings.TrimSpace(s.serverIP)
 	port := s.port
 	subPath := strings.TrimLeft(s.subPath, "/")
 	s.mu.RUnlock()
-	if manual := s.manualNodeHost(); manual != "" {
-		host = manual
-	}
+	// Same publish-address口径 as node publication and TG:
+	// manual > allocation > best candidate. A stale cached
+	// serverIP must not outrank a fresher allocation.
+	host := s.ingressCandidate()
 	if mp := s.manualNodePort(); mp > 0 {
 		port = mp
 	}
 	if host == "" {
-		host = s.ingressCandidate()
-	}
-	if host == "" {
 		// No direct ingress: subscription via the connector name
-		// when the role publishes nodes (never panel-only).
-		if f := s.currentForm(); f.pubWS {
+		// only when the WS node is actually publishable through a
+		// live connector (never panel-only, never a dead tunnel).
+		if _, _, pubWS := s.reachPublishable(); pubWS {
 			s.mu.RLock()
 			domain := s.argoDomain
 			s.mu.RUnlock()
@@ -2288,43 +2289,80 @@ func (s *runtimeState) sendTelegramNotification(subscription string) error {
 	if token == "" || chatID == "" {
 		return errors.New("telegram not configured")
 	}
-	/*
-	 * Country heading instead of a status line: the region comes from the
-	 * AS-lookup the node tags already use, so the message reads as a location
-	 * card rather than a service announcement.
-	 */
-	s.mu.RLock()
-	ip := s.serverIP
-	s.mu.RUnlock()
-	heading := regionFromASTag(s.asTagFor(ip))
+	for _, part := range s.telegramCardParts(subscription) {
+		if err := s.sendTelegramText(part); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// telegramCardParts splits an over-long card instead of letting
+// Telegram reject the whole message (4096-char limit) and the
+// retry loop burn three attempts on a card that can never land:
+// entrances first, node base64 in its own copyable blocks.
+func (s *runtimeState) telegramCardParts(subscription string) []string {
+	card := s.renderTelegramCard(subscription)
+	if len([]rune(card)) <= 4096 {
+		return []string{card}
+	}
+	parts := []string{s.renderTelegramCard("")}
+	rest := subscription
+	for len(rest) > 0 {
+		chunk := rest
+		if len(chunk) > 3500 {
+			chunk = chunk[:3500]
+		}
+		rest = rest[len(chunk):]
+		parts = append(parts, "节点:\n<pre>"+html.EscapeString(chunk)+"</pre>")
+	}
+	return parts
+}
+
+// renderTelegramCard: both entrances, each address in its own
+// <pre> code block (Telegram renders a one-tap "Copy code"
+// button under it; never auto-linked). Direct entrance and
+// tunnel entrance are labelled separately; the node base64 is
+// its own copyable block. Secrets go only to the operator's
+// Telegram, never to logs.
+func (s *runtimeState) renderTelegramCard(subscription string) string {
+	heading := regionFromASTag(s.asTagFor(s.ingressCandidate()))
 	if heading == "" {
 		heading = "NODE"
 	}
-
-	/*
-	 * Two separate <pre> blocks. <pre> is the code BLOCK entity: Telegram
-	 * renders it with a "Copy code" button underneath, one tap copies the whole
-	 * block, and neither is ever auto-linked. (<code> would be inline code:
-	 * a small segment with no block and no copy button.)
-	 */
 	var b strings.Builder
 	b.WriteString(heading)
 	b.WriteString("\n")
 	b.WriteString(html.EscapeString(s.notifyIdentity()))
-	b.WriteString("\n\n")
-	if link := s.subscriptionURL(); link != "" {
-		b.WriteString("订阅:\n<pre>")
-		b.WriteString(html.EscapeString(link))
-		b.WriteString("</pre>\n\n")
+	e := s.telegramEntries()
+	block := func(label, value string) {
+		if value == "" {
+			return
+		}
+		b.WriteString("\n\n" + label + ":\n<pre>")
+		b.WriteString(html.EscapeString(value))
+		b.WriteString("</pre>")
 	}
+	if e.directEntry != "" {
+		b.WriteString("\n\n直连入口: <code>")
+		b.WriteString(html.EscapeString(e.directEntry))
+		b.WriteString("</code>")
+	}
+	block("面板（直连）", e.directPanel)
+	block("订阅（直连）", e.directSub)
+	if e.tunnelEntry != "" {
+		b.WriteString("\n\n隧道入口: <code>")
+		b.WriteString(html.EscapeString(e.tunnelEntry))
+		b.WriteString("</code>")
+	}
+	block("面板（隧道）", e.tunnelPanel)
+	block("订阅（隧道）", e.tunnelSub)
 	if note := s.reachNotifyNote(subscription); note != "" {
-		b.WriteString(html.EscapeString(note))
 		b.WriteString("\n\n")
+		b.WriteString(html.EscapeString(note))
 	}
-	b.WriteString("节点:\n<pre>")
-	b.WriteString(subscription)
-	b.WriteString("</pre>")
-	return s.sendTelegramText(b.String())
+	block("节点", subscription)
+	return b.String()
 }
 
 // sendTelegramText posts one already-rendered HTML card. Split out
@@ -2760,12 +2798,10 @@ func (s *runtimeState) refreshSubscription() string {
 	inboundLive := s.argoInboundLive
 	cfIP := s.cfIP
 	cfPort := s.cfPort
-	noPublic := s.noPublicPort
 	disabled := s.disableArgo
 	certPin := s.certPin
 	s.mu.RUnlock()
 	reachFormNow := s.currentForm()
-	_ = noPublic
 
 	// The host can be restarted with the companion dropped while the
 	// runtime keeps running, so trust the config over the cached flag: it is
@@ -2826,14 +2862,15 @@ func (s *runtimeState) refreshSubscription() string {
 	// A manual ingress address outranks the cached detected one,
 	// so editing it in the console takes effect on the next
 	// refresh without waiting for the probe ticker.
-	// Direct publish address is ingress only; egress never enters
-	// the subscription (S-03). Empty ingress = run, don't publish.
+	// Direct publish address is the best candidate (manual >
+	// allocation > egress candidate, default-three ruling).
 	ip = s.ingressCandidate()
-	if ip != "" {
-		s.mu.Lock()
-		s.serverIP = ip
-		s.mu.Unlock()
-	}
+	// Always memo the current candidate, including empty: a
+	// candidate that disappeared must not leave a stale address
+	// behind for TG/subscription/copy surfaces to resurrect.
+	s.mu.Lock()
+	s.serverIP = ip
+	s.mu.Unlock()
 	// Advertised direct ports: the manual ingress port replaces
 	// the listen port only where the node actually rides the main
 	// allocated port. A standalone TLS_PORT/UDP_PORT deployment
@@ -3241,7 +3278,6 @@ func (s *runtimeState) handleTCPConn(cs net.Conn, over bool, key, remote string)
 	firstBytes := head[:n]
 	// Qualified external source + first bytes = TCP proven.
 	// Loopback (tunnel origin / self-probe) never counts.
-	s.noteExternalTCP(remote)
 
 	// A TLS handshake goes to the transport inbound; everything else is
 	// the game frontend, served on this very connection so its header
@@ -3261,7 +3297,7 @@ func (s *runtimeState) handleTCPConn(cs net.Conn, over bool, key, remote string)
 		return
 	}
 	if isTLSClientHello(firstBytes) && !s.currentForm().runTCP {
-		// REALITY cut: evidence already recorded above; silent
+		// REALITY manually off: silent
 		// graceful close, never an HTTP page inside a handshake.
 		return
 	}
@@ -3598,14 +3634,7 @@ func rt0(profile *C.char) *C.char {
 	}
 
 	stopCh := app.stopChan()
-	{
-		r := app.reach()
-		r.mu.Lock()
-		r.listenAt = time.Now()
-		r.observeLastTick = r.listenAt
-		r.mu.Unlock()
-	}
-	go app.directSentinel(stopCh)
+	go app.connectorLoop(stopCh)
 	app.applyForm(false)
 	if app.subFilePath != "" {
 		go app.subscriptionFileReaper(stopCh)
@@ -3626,6 +3655,20 @@ func rt0(profile *C.char) *C.char {
 		// seconds on a host that filters UDP; its answer was never read (the
 		// hysteria2 entry is advertised either way), so it is gone.
 		ip := app.ingressCandidate()
+		if ip == "" && !app.tunnelIntent().offline {
+			// Default-three: fetch the egress candidate up front
+			// so the first subscription/TG already carries the
+			// direct nodes instead of withholding them until the
+			// any probe round.
+			if eg := app.egressIP(); eg != "" {
+				r := app.reach()
+				r.mu.Lock()
+				r.egress = eg
+				r.egressAt = time.Now()
+				r.mu.Unlock()
+				ip = app.ingressCandidate()
+			}
+		}
 		if ip != "" {
 			app.mu.Lock()
 			app.serverIP = ip
@@ -3657,7 +3700,7 @@ func rt0(profile *C.char) *C.char {
 			case <-ticker.C:
 				newIP := app.ingressCandidate()
 				app.mu.Lock()
-				if newIP != "" && newIP != "127.0.0.1" {
+				if newIP != "127.0.0.1" {
 					app.serverIP = newIP
 				}
 				settled := app.tunnelUp || app.disableArgo
@@ -5745,7 +5788,6 @@ func (s *runtimeState) serveFrontend(conn net.Conn, first []byte, remote string)
 			return
 		}
 		if !isLoopbackRemote(remote) {
-			s.noteExternalTCP(remote)
 		}
 
 		// A relayed client arrives through the connector as plain HTTP on
