@@ -827,6 +827,9 @@ func adminFields(scope string) []adminField {
 			{"NODE_TCP", "直连TCP节点", "select", []string{"auto", "on", "off"}, "实质：REALITY 节点手动开关，auto/on=开（默认全开），off=停用，保存即生效且重启不擅自恢复。", false},
 			{"NODE_UDP", "直连UDP节点", "select", []string{"auto", "on", "off"}, "实质：HY2 节点手动开关，auto/on=开（默认全开），off=停用，保存即生效且重启不擅自恢复。", false},
 			{"NODE_WS", "隧道WS节点", "select", []string{"auto", "on", "off"}, "实质：隧道 WS 节点手动开关，auto=随隧道开关，on=请求起隧道，off=不建不公布（隧道开时面板仍可走隧道）。保存即生效。", false},
+			{"MEDIA_ENABLE", "媒体取回台", "toggle", nil, "实质：站长私人媒体库开关（默认关）；开后 /media 为门面、站长台需入口链接或本控制台会话，播放走签名链接。保存即生效。", false},
+			{"MEDIA_PUBLIC_IMG", "公开贴图代理", "toggle", nil, "实质：公开图片代理开关（默认关）；仅图片、限流、SSRF 防护。保存即生效。", false},
+			{"MEDIA_MAX_STREAMS", "媒体并发路数", "text", nil, "实质：同时播放路数 1-4，默认 2。保存即生效。", false},
 			{"NOTIFY_ON", "值班提醒", "toggle", nil, "实质：启动通知开关，推送订阅地址与节点。", false},
 			{"NOTIFY_TOKEN", "值班提醒令牌", "secret", nil, "实质：通知机器人令牌。", false},
 			{"NOTIFY_CHAT", "值班提醒频道", "text", nil, "实质：通知接收频道/会话编号。", false},
@@ -1161,6 +1164,7 @@ func (s *runtimeState) adminSettingsFormMsg(scope, base, csrf, msg string) strin
 		// Floating save bar triggers the same whole-form save.
 		b.WriteString(consoleSaveBar(base, msg))
 		b.WriteString("</form></div>")
+		b.WriteString(s.mediaDivisionCard())
 		b.WriteString(s.consoleOutputCard())
 	} else {
 		b.WriteString("<button class=\"savebar\" type=\"submit\">保存</button></form>")
