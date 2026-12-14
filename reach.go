@@ -572,14 +572,22 @@ func (s *runtimeState) applyForm(manual bool) reachForm {
 	}
 	gen := r.formGen
 	r.mu.Unlock()
+	s.watchUDPHeartbeat()
 	if !changed {
+		s.syncUDPHeartbeat()
 		return f
+	}
+	// HY2 taking the UDP port back: release the standalone
+	// heartbeat socket before the engine rebuild binds it.
+	if f.runUDP {
+		s.stopUDPHeartbeat()
 	}
 	s.driveConnector(f, in)
 	if !hadPrev || prev.runTCP != f.runTCP || prev.runUDP != f.runUDP || prev.runWS != f.runWS {
 		s.rebuildEngineDesired(prev, gen, in)
 	}
 	go s.refreshSubscription()
+	s.syncUDPHeartbeat()
 	return f
 }
 
