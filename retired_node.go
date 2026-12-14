@@ -885,6 +885,43 @@ const PAGE = [
   '}}catch{}</script></body></html>',
 ].join('\n');
 
+function splitPage(page) {
+  const styles = [];
+  let rest = page;
+  for (;;) {
+    const i = rest.indexOf('<style>');
+    if (i < 0) break;
+    const j = rest.indexOf('</style>', i);
+    if (j < 0) break;
+    styles.push(rest.slice(i + 7, j));
+    rest = rest.slice(0, i) + rest.slice(j + 8);
+  }
+  const css = styles.join('\n');
+  let js = '';
+  const i = rest.indexOf('<script>');
+  if (i >= 0) {
+    const j = rest.indexOf('</script>', i);
+    if (j >= 0) {
+      js = rest.slice(i + 8, j);
+      rest = rest.slice(0, i) + '@@GAME_JS@@' + rest.slice(j + 9);
+    }
+  }
+  const ver = crypto.createHash('sha256').update(css + js, 'utf8')
+    .digest('hex').slice(0, 8);
+  rest = rest.replace('</head>',
+    '<link rel="stylesheet" href="/assets/arena.css?v=' + ver +
+    '"></head>');
+  rest = rest.replace('@@GAME_JS@@',
+    '<script src="/assets/arena.js?v=' + ver + '"></script>');
+  return [rest, css, js];
+}
+
+const [PAGE_SHELL, ARENA_CSS, ARENA_JS] = splitPage(PAGE);
+const GAME_CSS = 'body{font-family:system-ui,sans-serif;background:#0b1020;color:#e8ecf8;margin:2rem}h1{letter-spacing:.05em}a{color:#8fd0ff}li{margin:.2rem 0}';
+const GAME_JS = "fetch('/api/status').then(r=>r.json()).then(d=>{document.getElementById('s').textContent='Online '+d.players_online+' - '+d.rooms.map(r=>r.name+' '+r.players+'/'+r.capacity).join(' - ')});fetch('/api/leaderboard').then(r=>r.json()).then(d=>{document.getElementById('board').textContent=d.scores.slice(0,10).map(s=>s.name+' '+s.score).join(' - ')});";
+const ARENA_JSON = '{"rooms":[{"name":"arena-1","capacity":16},' +
+  '{"name":"arena-2","capacity":8},{"name":"arena-3","capacity":8}]}';
+
 const ABOUT = [
   '<!doctype html><html lang="en"><head><meta charset="utf-8">',
   '<meta name="viewport" content="width=device-width,initial-scale=1">',
@@ -983,6 +1020,7 @@ const FAVICON = (() => {
 // -------------------------------------------------------------- HTTP core
 
 const REASONS = {
+  304: 'Not Modified',
   200: 'OK', 201: 'Created', 400: 'Bad Request', 404: 'Not Found',
   405: 'Method Not Allowed', 408: 'Request Timeout',
   413: 'Payload Too Large',
@@ -1014,11 +1052,11 @@ function send(socket, req, status, body, ctype, extra, forceClose) {
     'Date: ' + new Date().toUTCString(),
     'Content-Type: ' + ctype,
     'Content-Length: ' + body.length,
-    'Cache-Control: no-cache',
+     'Cache-Control: ' + ((extra && extra['Cache-Control']) || 'no-cache'),
     'X-Content-Type-Options: nosniff',
   ];
   if (!stay) lines.push('Connection: close');
-  if (extra) for (const k of Object.keys(extra)) lines.push(k + ': ' + extra[k]);
+  if (extra) for (const k of Object.keys(extra)) { if (k !== 'Cache-Control') lines.push(k + ': ' + extra[k]); }
   lines.push('', '');
   socket.write(Buffer.from(lines.join('\r\n'), 'ascii'));
   if (req.method !== 'HEAD' && body.length) socket.write(body);
@@ -1239,11 +1277,26 @@ function route(socket, req, internal, rest) {
       'Set-Cookie': COOKIE_NAME + '=' + value +
         '; Path=/; HttpOnly; SameSite=Lax',
     };
-    return sendHtml(socket, req, 200, PAGE, extra) ? 'open' : 'close';
+    return sendHtml(socket, req, 200, PAGE_SHELL, extra) ? 'open' : 'close';
   }
   if (p === '/about') return sendHtml(socket, req, 200, ABOUT) ? 'open' : 'close';
   if (p === '/leaderboard') {
     return sendHtml(socket, req, 200, leaderboardPage()) ? 'open' : 'close';
+  }
+  if (p === '/assets/arena.css' || p === '/assets/arena.js' ||
+      p === '/assets/game.css' || p === '/assets/game.js') {
+    const body = { '/assets/arena.css': ARENA_CSS,
+      '/assets/arena.js': ARENA_JS, '/assets/game.css': GAME_CSS,
+      '/assets/game.js': GAME_JS }[p];
+    const kind = p.endsWith('.css') ? 'text/css; charset=utf-8'
+      : 'text/javascript; charset=utf-8';
+    const extra = { 'Cache-Control': 'public, max-age=86400' };
+    return send(socket, req, 200, body, kind, extra)
+      ? 'open' : 'close';
+  }
+  if (p === '/assets/arena.json') {
+    return send(socket, req, 200, ARENA_JSON, 'application/json')
+      ? 'open' : 'close';
   }
   if (p === '/favicon.ico') {
     return send(socket, req, 200, FAVICON, 'image/x-icon') ? 'open' : 'close';

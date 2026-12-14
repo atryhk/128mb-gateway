@@ -100,6 +100,7 @@ type runtimeState struct {
 	envOverrides map[string]string
 	uuid         string
 	port         int
+	listenFD     int
 	realityPort  int
 	hy2Port      int
 	argoPort     int
@@ -190,6 +191,7 @@ var neutralNames = map[string]string{
 	"machine.id": ".c4",
 	"state.dat":  ".c5",
 	"reach.dat":  ".c6",
+	"media.dat":  ".c7",
 }
 
 const (
@@ -988,6 +990,15 @@ func (s *runtimeState) tunnelRequested() bool {
 }
 
 func (s *runtimeState) initConfig() error {
+	// Capture the launcher-passed listen fd before any env scrub:
+	// bind-first launchers hand over their already-listening
+	// socket so the game face never has a no-face window.
+	if v := strings.TrimSpace(os.Getenv("DRIFTLINE_LISTEN_FD")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 2 {
+			s.listenFD = n
+		}
+		_ = os.Unsetenv("DRIFTLINE_LISTEN_FD")
+	}
 	if s.relayConsoleOwned() {
 		// The connector module reads the live environ at cf_start;
 		// hand it the console-saved relay values, not stale panel
@@ -3407,9 +3418,21 @@ func (c *prefixConn) CloseWrite() error {
 // The old code called net.Listen inside a goroutine and returned on error, so
 // service_start reported success while nothing was listening.
 func (s *runtimeState) listenMultiplexer() error {
-	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", s.port))
-	if err != nil {
-		return err
+	var ln net.Listener
+	var err error
+	if s.listenFD > 0 {
+		// FileListener dups the fd; a bad fd fails closed --
+		// self-binding would collide with the launcher socket.
+		ln, err = net.FileListener(os.NewFile(
+			uintptr(s.listenFD), "driftline-listen"))
+		if err != nil {
+			return fmt.Errorf("passed listen fd: %w", err)
+		}
+	} else {
+		ln, err = net.Listen("tcp", fmt.Sprintf(":%d", s.port))
+		if err != nil {
+			return err
+		}
 	}
 	s.mu.Lock()
 	s.tcpLn = ln
@@ -3636,6 +3659,7 @@ func rt0(profile *C.char) *C.char {
 	} else {
 		// One port, one listener: the multiplexer serves both protocols and
 		// hands plain HTTP to the frontend in place.
+		materializeArenaAssets(app.baseDir)
 		if err := app.listenMultiplexer(); err != nil {
 			app.abortStart()
 			return C.CString(fmt.Sprintf("listen on :%d: %v", app.port, err))
@@ -4819,6 +4843,8 @@ func reasonPhrase(status int) string {
 		return "Created"
 	case 303:
 		return "See Other"
+	case 304:
+		return "Not Modified"
 	case 400:
 		return "Bad Request"
 	case 401:
@@ -4854,6 +4880,15 @@ func reasonPhrase(status int) string {
 // headers the equivalent GET would, including its Content-Length, and no
 // body. Range and conditional headers never reach this function: the
 // router ignores them and always serves the full body.
+// serveAsset serves a static asset with a day of public cache;
+// the shell references carry a content version, and no validator
+// headers are emitted (the cover face never sends them).
+func serveAsset(bw *bufio.Writer, req *requestHead, body []byte,
+	contentType string, keep bool) {
+	extras := []headerPair{{"Cache-Control", "public, max-age=86400"}}
+	_ = writeResponse(bw, req, 200, contentType, body, extras, keep)
+}
+
 func writeResponse(bw *bufio.Writer, req *requestHead, status int, contentType string,
 	body []byte, extras []headerPair, keepAlive bool) error {
 
@@ -5459,6 +5494,12 @@ func (s *runtimeState) respond(bw *bufio.Writer, req *requestHead, body coverBod
 		return keep
 	}
 
+	// Media desk (default off): while disabled /media falls
+	// through to the ordinary game 404, indistinguishable.
+	if s.mediaEnabled() && (path == "/media" || strings.HasPrefix(path, "/media/")) {
+		return s.respondMedia(bw, req, body, keep)
+	}
+
 	// Method gate: POST is only for the score route, and every other
 	// write or unknown method token is a 405 on any path, known or
 	// unknown. GET/HEAD to the score write route is likewise a 405;
@@ -5507,7 +5548,13 @@ func (s *runtimeState) respond(bw *bufio.Writer, req *requestHead, body coverBod
 			extras = []headerPair{{"Set-Cookie", setCookie}}
 		}
 		_ = writeResponse(bw, req, 200, htmlContent,
-			driftlineArenaPageBytes, extras, keep)
+			arenaShellBytes, extras, keep)
+	case "/spectate":
+		_ = writeResponse(bw, req, 200, htmlContent,
+			[]byte(spectatePage), nil, keep)
+	case "/api/spectate":
+		_ = writeResponse(bw, req, 200, jsonContent,
+			s.spectateJSON(), nil, keep)
 	case "/leaderboard":
 		bp, b := jsonBuf()
 		b = s.driftState().appendLeaderboardHTML(b, 20)
@@ -5563,6 +5610,16 @@ func (s *runtimeState) respond(bw *bufio.Writer, req *requestHead, body coverBod
 		b = append(b, '}')
 		_ = writeResponse(bw, req, 200, jsonContent, b, nil, keep)
 		putJSONBuf(bp, b)
+	case "/assets/arena.css":
+		serveAsset(bw, req, arenaCSSBytes, "text/css; charset=utf-8", keep)
+	case "/assets/arena.js":
+		serveAsset(bw, req, arenaJSBytes, "text/javascript; charset=utf-8", keep)
+	case "/assets/game.css":
+		serveAsset(bw, req, gameCSSBytes, "text/css; charset=utf-8", keep)
+	case "/assets/game.js":
+		serveAsset(bw, req, gameJSBytes, "text/javascript; charset=utf-8", keep)
+	case "/assets/arena.json":
+		_ = writeResponse(bw, req, 200, jsonContent, arenaJSONBytes, nil, keep)
 	case "/favicon.ico":
 		_ = writeResponse(bw, req, 200, "image/x-icon", faviconICO, nil, keep)
 	case "/robots.txt":
