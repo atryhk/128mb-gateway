@@ -123,7 +123,7 @@ const GAME_JS = "fetch('/api/status').then(r=>r.json()).then(d=>{" +
 const ARENA_JSON = '{"rooms":[{"name":"arena-1","capacity":16},' +
   '{"name":"arena-2","capacity":8},{"name":"arena-3","capacity":8}]}';
 function faviconIco() {
-  // Same 32x32 ICO the engine serves (one face, one icon format).
+  // 与引擎同字节的 32x32 ICO（一张脸一种图标格式）。
   const out = Buffer.alloc(22 + 40 + 32 * 32 * 4);
   out[2] = 1; out[4] = 1; out[6] = 32; out[7] = 32;
   out.writeUInt16LE(1, 10); out.writeUInt16LE(32, 12);

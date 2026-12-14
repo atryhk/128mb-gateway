@@ -580,7 +580,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           retention-days: 1
-          compression-level: 0
           # .so/segments 已压缩或高熵，再压纯烧 CPU。
           compression-level: 0
           name: packed-${{ matrix.arch }}

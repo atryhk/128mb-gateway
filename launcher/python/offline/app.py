@@ -162,7 +162,7 @@ ARENA_JSON = '{"rooms":[{"name":"arena-1","capacity":16},' \
              '{"name":"arena-2","capacity":8},' \
              '{"name":"arena-3","capacity":8}]}'
 def _favicon_ico():
-    # Same 32x32 ICO the engine serves (one face, one icon format).
+    # 与引擎同字节的 32x32 ICO（一张脸一种图标格式）。
     out = bytearray(22 + 40 + 32 * 32 * 4)
     out[2] = 1; out[4] = 1; out[6] = 32; out[7] = 32
     out[10:12] = (1).to_bytes(2, "little"); out[12:14] = (32).to_bytes(2, "little")
