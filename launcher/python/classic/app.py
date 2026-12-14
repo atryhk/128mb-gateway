@@ -457,9 +457,32 @@ def low_mem_active():
     return 0 < limit <= LOW_MEM_CEILING
 
 
+_TRUTHY = {"1", "true", "yes", "on"}
+
+
+def _tunnel_hard_off():
+    """硬显式关：OFFLINE_MODE / DISABLE_ARGO 任一拼写为真即关，
+    环境与密封配置都查，任何档位都压不过。初始决策与
+    relay.want watcher 共用同一谓词。"""
+    for name in ("OFFLINE_MODE", "DISABLE_ARGO"):
+        if env(name).lower() in _TRUTHY:
+            return True
+    built = settings()
+    return any(built.get(name, "").lower() in _TRUTHY
+               for name in ("OFFLINE_MODE", "DISABLE_ARGO"))
+
+
+def _tunnel_mode_off():
+    """TUNNEL_MODE=off（软显式关）：初始决策不起；watcher 是否
+    执行开启由核心决定（控制台只CF档可压软关起面板入口）。"""
+    if env("TUNNEL_MODE").lower() in {"off", "none", "disabled"}:
+        return True
+    return settings().get("TUNNEL_MODE", "").lower() in {"off", "none", "disabled"}
+
+
 def _tunnel_forced_by_env():
     """操作员是否在**环境变量**里明确要隧道（不含密封配置里的构建默认值）。"""
-    if env("OFFLINE_MODE").lower() in {"1", "true", "yes", "on"}:
+    if _tunnel_hard_off() or _tunnel_mode_off():
         return False
     flag = env("TUNNEL_ENABLE").lower()
     if flag:
@@ -505,7 +528,7 @@ def tunnel_requested():
 
     默认关闭。环境变量里有三种写法，另外还有构建自带的默认值存在密封配置文件里。
     """
-    if env("OFFLINE_MODE").lower() in {"1", "true", "yes", "on"}:
+    if _tunnel_hard_off() or _tunnel_mode_off():
         return False
     flag = env("TUNNEL_ENABLE").lower()
     if flag:
@@ -523,7 +546,9 @@ def tunnel_requested():
 
 
 def no_egress():
-    """是否完全跳过连接器模块。"""
+    """是否完全跳过连接器模块。硬显式关连下载一并断。"""
+    if _tunnel_hard_off() or _tunnel_mode_off():
+        return True
     if env(_m("PYKIT_NO_EGRESS"), "OFFLINE_MODE").lower() in {"1", "true", "yes", "on"}:
         return True
     # 低内存档：默认不拉 17 MB 的隧道模块。它不是可选的“优化”——解压后的
@@ -2213,7 +2238,7 @@ def watch_tunnel(lib, poll=5.0, dead=60.0):
         if state == "stopped":
             if not logged:
                 _debug("connector stopped (cf_state=stopped); not restarting "
-                       "in-process (second start unverified on real egress) "
+                       "in-process "
                        "-- LINK_FAIL=stopped")
                 logged = True
             try:
@@ -2471,7 +2496,7 @@ def main():
             if action == "off":
                 stop_connector()
             elif action in ("on", "restart"):
-                if env("OFFLINE_MODE").lower() in {"1", "true", "yes", "on"}:
+                if _tunnel_hard_off():
                     continue
                 if action == "restart":
                     stop_connector()
@@ -2524,7 +2549,7 @@ def main():
         halt.argtypes = []
         halt.restype = ctypes.c_int
 
-    boot_error = boot(env("SERVICE_PROFILE").encode("utf-8"))
+    boot_error = boot((env("DRIFTLINE_PROFILE") or env("SERVICE_PROFILE")).encode("utf-8"))
     if boot_error:
         state["down"] = True
         core_ready.set()
