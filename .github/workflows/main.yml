@@ -40,6 +40,7 @@ on:
       - 'tools/check_plain_engine.py'
       - 'tools/check_recovery.py'
       - 'tools/check_thin_launcher.py'
+      - 'tools/check_workflow_paths.py'
       - 'tools/check_tls_not_rate_limited.py'
       - 'tools/check_woff2.py'
       - 'tools/check_woff2_boot.py'
