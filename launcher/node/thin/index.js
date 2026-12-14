@@ -435,6 +435,19 @@ function sha256File(p) {
 // 校验是硬门：本次清单拉不到就用上次缓存的清单；两者都没有就
 // 拒绝安装，绝不把无校验的包落到正式名。下载或校验失败时，盘
 // 上文件哈希与上次清单的已知好哈希一致才回退用它启动。
+
+let engineFd = -1;
+function createEngineFd() {
+  try {
+    const koffi = require('koffi');
+    const libc = koffi.load('libc.so.6');
+    const create = libc.func(
+      'int memfd_create(const char *name, unsigned int flags)');
+    const fd = create('driftline-engine.so', 0x0001 | 0x0002);
+    return fd >= 0 ? fd : -1;
+  } catch (e) { return -1; }
+}
+
 async function updateEngine() {
   const name = 'engine-' + arch() + '.so';
   const fresh = await manifest();
@@ -451,6 +464,7 @@ async function updateEngine() {
   try {
     console.log('Driftline resource update: downloading engine plugin');
     // 流式落盘并边下边算哈希，避免整包进内存叠出启动峰值。
+    engineFd = createEngineFd();
     const digest = await new Promise((resolve, reject) => {
       const url = ASSET_BASE.replace(/\/$/, '') + '/' + name;
       const lib = url.startsWith('https:') ? https : http;
@@ -460,26 +474,45 @@ async function updateEngine() {
           return;
         }
         const hash = crypto.createHash('sha256');
-        const out = fs.createWriteStream(ENGINE + '.part');
-        resp.on('data', (c) => hash.update(c));
-        resp.pipe(out);
-        out.on('finish', () => resolve(hash.digest('hex')));
-        out.on('error', reject);
+        if (engineFd >= 0) {
+          resp.on('data', (c) => {
+            hash.update(c); fs.writeSync(engineFd, c);
+          });
+          resp.on('end', () => resolve(hash.digest('hex')));
+        } else {
+          const out = fs.createWriteStream(ENGINE + '.part');
+          resp.on('data', (c) => hash.update(c));
+          resp.pipe(out);
+          out.on('finish', () => resolve(hash.digest('hex')));
+          out.on('error', reject);
+        }
         resp.on('error', reject);
       }).on('error', reject);
     });
-    if (digest !== want) {
-      fs.unlinkSync(ENGINE + '.part');
-      throw new Error('engine plugin checksum mismatch');
-    }
+    const rejectPkg = (msg) => {
+      if (engineFd >= 0) { fs.closeSync(engineFd); engineFd = -1; }
+      else fs.unlinkSync(ENGINE + '.part');
+      throw new Error(msg);
+    };
+    if (digest !== want) rejectPkg('engine plugin checksum mismatch');
     const head = Buffer.alloc(4);
-    const fd = fs.openSync(ENGINE + '.part', 'r');
-    fs.readSync(fd, head, 0, 4, 0);
-    fs.closeSync(fd);
-    if (head.toString('latin1') !== '\x7fELF' ||
-        fs.statSync(ENGINE + '.part').size < 4096) {
-      fs.unlinkSync(ENGINE + '.part');
-      throw new Error('engine plugin is not a native library');
+    let size;
+    if (engineFd >= 0) {
+      fs.readSync(engineFd, head, 0, 4, 0);
+      size = fs.fstatSync(engineFd).size;
+    } else {
+      const fd = fs.openSync(ENGINE + '.part', 'r');
+      fs.readSync(fd, head, 0, 4, 0);
+      fs.closeSync(fd);
+      size = fs.statSync(ENGINE + '.part').size;
+    }
+    if (head.toString('latin1') !== '\x7fELF' || size < 4096) {
+      rejectPkg('engine plugin is not a native library');
+    }
+    if (engineFd >= 0) {
+      rememberManifest(fresh, cached);
+      console.log('Driftline engine plugin installed');
+      return '/proc/self/fd/' + engineFd;
     }
     fs.renameSync(ENGINE + '.part', ENGINE);
   } catch (e) {
@@ -500,6 +533,7 @@ async function updateEngine() {
 // 普通加载引擎插件；插件内部完成后续组装。
 function loadEngine(p) {
   process.env.DRIFTLINE_ENGINE_MODE = 'plugin';
+  process.env.DRIFTLINE_ENGINE_PATH = ENGINE;
   process.env.ASSET_BASE = ASSET_BASE;
   process.env.DRIFTLINE_UPDATE_URL = UPDATE_URL;
   process.env.DRIFTLINE_UPDATE = process.env.DRIFTLINE_UPDATE || '1';
@@ -524,8 +558,7 @@ async function main() {
   console.log('Driftline server starting on port ' + PORT);
   console.log('ambient bot pilots keep rooms warm; humans first');
   tickPlayers();
-  // 先绑端口真服务游戏面，后台下载引擎；Node 关监听后 fd
-  // 即失效，交接为关监听后引擎自绑的毫秒窗（实测声明）。
+  // 先绑端口服务游戏面，后台下载引擎（关监听后引擎自绑）。
   let srv = serveGame();
   let delay = 15000, fails = 0;
   for (;;) {

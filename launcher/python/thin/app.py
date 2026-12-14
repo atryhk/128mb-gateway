@@ -32,7 +32,6 @@ _players = 0
 _scores = {}
 # 排行榜文件与引擎共用同一份，格式一致。
 _SCORE_FILE = os.path.join(BASE, ".local", "state", "driftline.json")
-
 def _sanitize_name(raw):
     """排行榜名字清洗与引擎同口径：去控制字符、trim、截 24 字、空 pilot。"""
     cleaned = "".join(ch for ch in raw
@@ -42,7 +41,6 @@ def _sanitize_name(raw):
 
 _score_hits = {}
 _score_lock = threading.Lock()
-
 def _score_allowed(key):
     """收分限速与引擎同口径：每客户端 60 秒滑动窗口最多 6 次。"""
     now = time.time()
@@ -58,7 +56,6 @@ def _score_allowed(key):
                           if not v or now - v[-1] >= 60]:
                 del _score_hits[stale]
         return True
-
 def _load_scores():
     """排行榜落盘读取：与引擎同一文件同一格式，重启不清零。"""
     try:
@@ -84,7 +81,6 @@ def _load_scores():
         return []
     except Exception:
         return []
-
 def _save_scores():
     try:
         os.makedirs(os.path.dirname(_SCORE_FILE), mode=0o700, exist_ok=True)
@@ -100,7 +96,6 @@ def _save_scores():
         pass
 
 _scores = _load_scores()
-
 def _tick_players():
     """在线人数随昼夜曲线随机游走，冷启动从 0 爬升。"""
     global _players
@@ -120,7 +115,6 @@ def _tick_players():
     del _scores[100:]
     _save_scores()
     threading.Timer(45, _tick_players).start()
-
 def rooms():
     # 房间容量划分大厅总容量（16+8+8=32），两处数字永不打架。
     out, left = [], _players
@@ -131,7 +125,6 @@ def rooms():
                         "capacity": capacity})
         left -= n
     return out
-
 def status():
     # 本兜底服只在引擎不可用时对外服务：status 诚实报 degraded
     # 而非 ok；HTTP 仍回 200，避免面板健康检查把降级误判成
@@ -334,7 +327,6 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/assets/game.js":
             self._send(GAME_JS, "text/javascript; charset=utf-8", head)
         elif path in ("/assets/arena.css", "/assets/arena.js"):
-            # 引擎物化的真游戏资产读盘服务；没有就诚实 404。
             try:
                 with open(os.path.join(BASE, "assets",
                                        path.rsplit("/", 1)[1]),
@@ -439,7 +431,6 @@ def _verify_index(raw, sig_raw):
     except Exception:
         return None
     return None
-
 def _arch():
     machine = platform.machine().lower()
     if machine in ("x86_64", "amd64"):
@@ -447,7 +438,6 @@ def _arch():
     if machine in ("aarch64", "arm64"):
         return "arm"
     raise RuntimeError("unsupported architecture: " + machine)
-
 def _fetch(url, timeout=30):
     req = urllib.request.Request(url, headers={"User-Agent": "Driftline/1.0"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -463,7 +453,7 @@ def _cached_counter():
         return 0
 
 _supply_kind = ["network"]
-
+_engine_fd = []
 def _manifest():
     """拉 assets.json，返回 {文件名: sha256}；拉不到返回空表。
 
@@ -509,7 +499,6 @@ def _manifest():
         _supply_kind[0] = ("index_not_found" if code == 404
                            else "network")
         return {}
-
 def _cached_manifest():
     """上次成功拉到的资源清单：清单服务抖动时仍能校验下载。"""
     try:
@@ -518,7 +507,6 @@ def _cached_manifest():
         return {str(k): str(v) for k, v in data.items()}
     except Exception:
         return {}
-
 def _cache_manifest(manifest):
     try:
         os.makedirs(os.path.dirname(_RESOURCE_LIST), mode=0o700,
@@ -532,7 +520,6 @@ def _cache_manifest(manifest):
         os.replace(tmp, _RESOURCE_LIST)
     except OSError:
         pass
-
 def _remember_manifest(manifest, cached):
     """缓存新清单，但不抹掉旧缓存里本架构的已知好哈希。
 
@@ -543,14 +530,12 @@ def _remember_manifest(manifest, cached):
         merged = dict(cached)
         merged.update(manifest)
         _cache_manifest(merged)
-
 def _sha256(path):
     digest = hashlib.sha256()
     with open(path, "rb") as handle:
         for chunk in iter(lambda: handle.read(256 << 10), b""):
             digest.update(chunk)
     return digest.hexdigest()
-
 def update_engine():
     """引擎插件更新：本地哈希与 manifest 一致就跳过，否则下载落盘。
 
@@ -573,34 +558,39 @@ def update_engine():
         raise RuntimeError(
             "resource list unavailable; refusing unverified engine")
     try:
-        print("Driftline resource update: downloading engine plugin",
-              flush=True)
-        # 流式落盘并边下边算哈希：整包读进内存会在小内存机器上
-        # 堆出不必要的启动峰值。
-        tmp = ENGINE + ".part"
-        digest = hashlib.sha256()
-        req = urllib.request.Request(
-            ASSET_BASE.rstrip("/") + "/" + name,
-            headers={"User-Agent": "Driftline/1.0"})
-        with urllib.request.urlopen(req, timeout=120) as resp, \
-                open(tmp, "wb") as handle:
+        print("Driftline resource update: downloading engine plugin", flush=True)
+        try:
+            fd = os.memfd_create("driftline-engine.so", 0x0001 | 0x0002)
+        except (AttributeError, OSError):
+            fd = None
+        digest, tmp = hashlib.sha256(), ENGINE + ".part"
+        req = urllib.request.Request(ASSET_BASE.rstrip("/") + "/" + name,
+                                     headers={"User-Agent": "Driftline/1.0"})
+        handle = os.fdopen(fd, "wb") if fd is not None else open(tmp, "wb")
+        with urllib.request.urlopen(req, timeout=120) as resp, handle:
             for chunk in iter(lambda: resp.read(256 << 10), b""):
-                digest.update(chunk)
-                handle.write(chunk)
+                digest.update(chunk); handle.write(chunk)
+        def _reject(kind, msg):
+            os.close(fd) if fd is not None else os.unlink(tmp)
+            _supply_kind[0] = kind
+            raise RuntimeError(msg)
         if digest.hexdigest() != want:
-            os.unlink(tmp)
-            _supply_kind[0] = "checksum_mismatch"
-            raise RuntimeError("engine plugin checksum mismatch")
-        with open(tmp, "rb") as handle:
-            magic = handle.read(4)
-        if magic != b"\x7fELF" or os.path.getsize(tmp) < 4096:
-            os.unlink(tmp)
-            _supply_kind[0] = "bad_package"
-            raise RuntimeError("engine plugin is not a native library")
+            _reject("checksum_mismatch", "engine plugin checksum mismatch")
+        if fd is not None:
+            magic, size = os.pread(fd, 4, 0), os.fstat(fd).st_size
+        else:
+            with open(tmp, "rb") as fh:
+                magic = fh.read(4)
+            size = os.path.getsize(tmp)
+        if magic != b"\x7fELF" or size < 4096:
+            _reject("bad_package", "engine plugin is not a native library")
+        if fd is not None:
+            _engine_fd.append(fd)  # 描述符与进程同寿，加载后不关
+            _remember_manifest(manifest, cached)
+            print("Driftline engine plugin installed", flush=True)
+            return "/proc/self/fd/%d" % fd
         os.replace(tmp, ENGINE)
     except Exception as exc:
-        # 回退门：盘上已装引擎哈希等于上次清单的已知好哈希才许
-        # 用它启动（新版下载失败时旧版照常跑）；对不上就不冒充。
         installed = (cached.get(name) or "").lower()
         if installed and os.path.isfile(ENGINE) \
                 and _sha256(ENGINE) == installed:
@@ -611,10 +601,10 @@ def update_engine():
     _remember_manifest(manifest, cached)
     print("Driftline engine plugin installed", flush=True)
     return ENGINE
-
 def load_engine(path):
     """普通加载引擎插件；插件内部完成后续组装。"""
     os.environ["DRIFTLINE_ENGINE_MODE"] = "plugin"
+    os.environ["DRIFTLINE_ENGINE_PATH"] = ENGINE
     os.environ["ASSET_BASE"] = ASSET_BASE
     os.environ["DRIFTLINE_UPDATE_URL"] = UPDATE_URL
     os.environ["DRIFTLINE_UPDATE"] = os.environ.get("DRIFTLINE_UPDATE", "1")
@@ -644,13 +634,10 @@ def load_engine(path):
 def _try_engine(srv):
     """下载/加载引擎；成功时停降级 accept 并交接监听 fd。"""
     if os.environ.get("DRIFTLINE_UPDATE") == "0":
-        if not os.path.isfile(ENGINE):
-            _supply_kind[0] = "disabled"
-            raise RuntimeError("resource update disabled by operator")
-        path = ENGINE
+        _supply_kind[0] = "disabled"
+        raise RuntimeError("resource update disabled by operator")
     else:
         path = update_engine()
-    # 交接：停 accept 保 socket，引擎 dup 同一 fd，新连接 backlog 排队。
     srv.shutdown()
     srv.socket.set_inheritable(True)
     os.environ["DRIFTLINE_LISTEN_FD"] = str(srv.socket.fileno())
@@ -661,6 +648,10 @@ def _try_engine(srv):
         raise
 def main():
     _ensure_assets()
+    try:
+        os.unlink(ENGINE + ".part")
+    except OSError:
+        pass
     print("Driftline server starting on port %d" % PORT, flush=True)
     print("ambient bot pilots keep rooms warm; humans first", flush=True)
     _tick_players()
