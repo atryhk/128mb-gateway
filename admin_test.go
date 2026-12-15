@@ -283,8 +283,10 @@ func TestAdminTempRelayHostPlaceholder(t *testing.T) {
 		t.Fatal("temp host leaked into field value")
 	}
 	// A configured fixed hostname stays the value, no temp hint.
+	s.mu.Lock()
 	s.envOverrides["RELAY_CONSOLE"] = "1"
 	s.envOverrides["PUBLIC_HOST"] = "relay.example.com"
+	s.mu.Unlock()
 	form = s.adminSettingsForm("secret", "/x", "csrf")
 	if !strings.Contains(form, `name="PUBLIC_HOST" value="relay.example.com">`) {
 		t.Fatal("fixed host not shown as value")

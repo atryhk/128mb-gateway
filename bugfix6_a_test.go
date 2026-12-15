@@ -120,7 +120,9 @@ func TestBugfix6ProvenanceSixKeys(t *testing.T) {
 	// Heal path: disk layer lost, memory holds only stock copies.
 	s := bugfix3State(t, map[string]string{})
 	for k, v := range stock {
+		s.mu.Lock()
 		s.envOverrides[k] = v
+		s.mu.Unlock()
 	}
 	noteProfileSnapshotKeys(s, stock)
 	if err := s.persistAdminSettings(map[string]string{"SIM_LEVEL": "quiet"}); err != nil {
@@ -135,7 +137,9 @@ func TestBugfix6ProvenanceSixKeys(t *testing.T) {
 	// Filter path: an old build sealed the stock copies.
 	s2 := bugfix3State(t, map[string]string{})
 	for k, v := range stock {
+		s2.mu.Lock()
 		s2.envOverrides[k] = v
+		s2.mu.Unlock()
 	}
 	noteProfileSnapshotKeys(s2, stock)
 	var lines []string
@@ -254,7 +258,9 @@ func TestBugfix6PairClearModeEnable0NoPin(t *testing.T) {
 		// The latent pin's harm: once the mode is later cleared,
 		// a pinned enable=1 would resurrect the tunnel. With
 		// the mode gone the explicit enable=0 must rule.
+		s.mu.Lock()
 		s.envOverrides["TUNNEL_MODE"] = ""
+		s.mu.Unlock()
 		if s.tunnelRequested() {
 			t.Fatalf("mode %s: tunnel requested after explicit-off clear", mode)
 		}
@@ -405,6 +411,7 @@ func TestBugfix6EscapeSnapshotOnly(t *testing.T) {
 	// the rotated set over it and the live environ was scrubbed.
 	noteEnvironSnapshotKeys(s, map[string]bool{"ACCESS_TOKEN": true})
 	until := strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10)
+	s.mu.Lock()
 	s.envOverrides["ACCESS_TOKEN_ROTATED"] = "1"
 	s.envOverrides["ACCESS_TOKEN"] = "rotated-token-123"
 	s.envOverrides["ACCESS_TOKEN_PREV"] = "burned-grace-1"
@@ -412,6 +419,7 @@ func TestBugfix6EscapeSnapshotOnly(t *testing.T) {
 	s.envOverrides["HONEYPOT_TOKEN"] = "rotated-decoy-123"
 	s.envOverrides["ACCESS_TOKEN_PANEL_FP"] = tokenFingerprint("old-panel-1")
 	s.envOverrides["ACCESS_TOKEN_BURNED"] = tokenFingerprint("burned-grace-1")
+	s.mu.Unlock()
 	bugfix2WriteSettings(t, s, "ACCESS_TOKEN_ROTATED=1\n"+
 		"ACCESS_TOKEN=rotated-token-123\n"+
 		"ACCESS_TOKEN_PREV=burned-grace-1\n"+
@@ -471,7 +479,9 @@ func TestBugfix6UntilCaps(t *testing.T) {
 	if got := s2.getEnv("ACCESS_TOKEN_PREV", ""); got != "" {
 		t.Fatalf("honeypot-only left grace slot: %q", got)
 	}
+	s2.mu.Lock()
 	s2.envOverrides["ACCESS_TOKEN"] = "new-current-token"
+	s2.mu.Unlock()
 	if s2.subTokenAcceptedInner("grace-token-12345") {
 		t.Fatal("burned grace accepted after honeypot-only rotation")
 	}
