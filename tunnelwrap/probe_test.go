@@ -76,10 +76,21 @@ func TestStateRunningWithHost(t *testing.T) {
 	mu.Unlock()
 	hostMu.Lock()
 	hostname = "example.invalid"
+	connected = false
+	hostSince = time.Now()
 	hostMu.Unlock()
-
+	// Preset hostname alone is not up (fixed-tunnel fake-online).
+	if got := state(); got != "connecting" {
+		t.Fatalf("state running with unregistered host: %q", got)
+	}
+	if h := hostReady(); h != "" {
+		t.Fatalf("hostReady before registration: %q", h)
+	}
+	hostMu.Lock()
+	connected = true
+	hostMu.Unlock()
 	if got := state(); got != "up" {
-		t.Fatalf("state running with host: %q", got)
+		t.Fatalf("state running with registered host: %q", got)
 	}
 }
 
@@ -101,7 +112,7 @@ func TestStateStoppedIsNotIdle(t *testing.T) {
 // --- the stdio redirect, unchanged ---------------------------------------
 
 func TestRedirectRoundTrip(t *testing.T) {
-	restore := redirectStdioToPipe()
+	restore := redirectStdioToPipe(currentGen())
 	if restore == nil {
 		t.Skip("no pipe available in this environment")
 	}

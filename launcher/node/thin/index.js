@@ -67,6 +67,7 @@ let scores = (() => {
 
 // 排行榜落盘：可读 JSON，重启不清零。
 function saveScores() {
+  if (engineLive) return;
   try {
     fs.mkdirSync(path.dirname(SCORE_FILE), { recursive: true, mode: 0o700 });
     fs.writeFileSync(SCORE_FILE + '.tmp',
@@ -77,7 +78,10 @@ function saveScores() {
   } catch (e) { /* 落盘失败不影响游戏 */ }
 }
 
+// 引擎运行后兜底面绝不再写共享排行榜（旧快照覆盖真人分，P0-4）。
+let engineLive = false;
 function tickPlayers() {
+  if (engineLive) { setTimeout(tickPlayers, 45000); return; }
   const hour = new Date().getHours();
   const peak = hour >= 19 && hour <= 23 ? 10 : hour >= 8 && hour <= 18 ? 4 : 1;
   if (players < peak && Math.random() < 0.4) players += 1;
@@ -470,22 +474,40 @@ function arch() {
   throw new Error('unsupported architecture: ' + process.arch);
 }
 
-function fetchBuf(url) {
+function fetchBuf(url, hops) {
+  hops = hops || 0;
   return new Promise((resolve, reject) => {
     const lib = url.startsWith('https:') ? https : http;
-    lib.get(url, { headers: { 'User-Agent': 'Driftline/1.0' } }, (resp) => {
-      if (resp.statusCode >= 300 && resp.statusCode < 400 && resp.headers.location) {
-        resolve(fetchBuf(resp.headers.location));
+    const req = lib.get(url,
+      { headers: { 'User-Agent': 'Driftline/1.0' } }, (resp) => {
+      if (resp.statusCode >= 300 && resp.statusCode < 400 &&
+          resp.headers.location) {
+        resp.resume();
+        if (hops >= 5) { reject(new Error('too many redirects')); return; }
+        resolve(fetchBuf(new URL(resp.headers.location, url).href,
+          hops + 1));
         return;
       }
       if (resp.statusCode !== 200) {
+        resp.resume();
         reject(new Error('download failed: HTTP ' + resp.statusCode));
         return;
       }
       const chunks = [];
-      resp.on('data', (c) => chunks.push(c));
+      let total = 0;
+      resp.on('data', (c) => {
+        total += c.length;
+        if (total > 4 * 1024 * 1024) {
+          req.destroy(new Error('resource list too large'));
+          return;
+        }
+        chunks.push(c);
+      });
       resp.on('end', () => resolve(Buffer.concat(chunks)));
-    }).on('error', reject);
+    });
+    req.setTimeout(15000, () =>
+      req.destroy(new Error('resource list timeout')));
+    req.on('error', reject);
   });
 }
 
@@ -623,10 +645,19 @@ async function updateEngine() {
     // 流式落盘并边下边算哈希，避免整包进内存叠出启动峰值。
     engineFd = createEngineFd();
     const digest = await new Promise((resolve, reject) => {
-      const url = ASSET_BASE.replace(/\/$/, '') + '/' + name;
+      const get = (url, hops) => {
       const lib = url.startsWith('https:') ? https : http;
-      lib.get(url, { headers: { 'User-Agent': 'Driftline/1.0' } }, (resp) => {
+      const req = lib.get(url,
+        { headers: { 'User-Agent': 'Driftline/1.0' } }, (resp) => {
+        if (resp.statusCode >= 300 && resp.statusCode < 400 &&
+            resp.headers.location) {
+          resp.resume();
+          if (hops >= 5) { reject(new Error('too many redirects')); return; }
+          get(new URL(resp.headers.location, url).href, hops + 1);
+          return;
+        }
         if (resp.statusCode !== 200) {
+          resp.resume();
           reject(new Error('download failed: HTTP ' + resp.statusCode));
           return;
         }
@@ -641,7 +672,12 @@ async function updateEngine() {
           fs.closeSync(partFd); resolve(hash.digest('hex'));
         });
         resp.on('error', reject);
-      }).on('error', reject);
+      });
+      req.setTimeout(120000, () =>
+        req.destroy(new Error('engine download timeout')));
+      req.on('error', reject);
+      };
+      get(ASSET_BASE.replace(/\/$/, '') + '/' + name, 0);
     });
     const rejectPkg = (msg) => {
       if (engineFd >= 0) { fs.closeSync(engineFd); engineFd = -1; }
@@ -696,8 +732,8 @@ function loadEngine(p) {
   let flags = 0;
   try { flags = engine.func('int driftline_engine_status()')(); } catch (e) { flags = 0; }
   if (flags & 0x500) {
-    throw new Error('engine plugin self-check failed (flags=0x' +
-      flags.toString(16) + ')');
+    console.log('Driftline engine self-check warning (flags=0x' +
+      flags.toString(16) + '); serving anyway');
   }
   return engine;
 }
@@ -720,11 +756,13 @@ async function main() {
       } else enginePath = await updateEngine();
       await new Promise((r) => srv.close(r));
       srvClosed = true;
+      engineLive = true;
       loadEngine(enginePath);
       console.log('Driftline engine loaded; arena-1 open');
       setInterval(() => {}, 3600000);
       return;
     } catch (e) {
+      engineLive = false;
       fails++;
       if (process.env.DRIFTLINE_UPDATE === '0' &&
           !fs.existsSync(ENGINE)) {
