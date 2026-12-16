@@ -1217,7 +1217,12 @@ func (s *runtimeState) respondMedia(bw *bufio.Writer, req *requestHead, body cov
 				}
 			}
 			_ = writeResponse(bw, req, 500, htmlContent,
-				[]byte("<p>作废失败：状态保存失败（"+html.EscapeString(merr.Error())+"），入口链接未作废。</p>"), nil, keep)
+				[]byte(mediaPageHead("入口作废")+
+					"<h1>入口作废</h1><div class=\"card\"><p>作废失败：状态保存失败（"+
+					html.EscapeString(merr.Error())+
+					"），入口链接未作废。</p>"+
+					"<p><a class=\"btn\" href=\"/media/desk\">返回媒体列表</a></p></div>"+
+					mediaPageFoot()), nil, keep)
 			return keep
 		}
 		_ = writeResponse(bw, req, 303, htmlContent, []byte("ok"),
@@ -1239,7 +1244,11 @@ func (s *runtimeState) respondMedia(bw *bufio.Writer, req *requestHead, body cov
 		item, err := s.mediaAdd(form.Get("url"), form.Get("referer"))
 		if err != nil {
 			_ = writeResponse(bw, req, 400, htmlContent,
-				[]byte("<p>添加失败："+html.EscapeString(err.Error())+"</p><p><a href=\"/media/desk\">返回</a></p>"), nil, keep)
+				[]byte(mediaPageHead("添加媒体")+
+					"<h1>添加媒体</h1><div class=\"card\"><p>添加失败："+
+					html.EscapeString(err.Error())+"</p>"+
+					"<p><a class=\"btn\" href=\"/media/desk\">返回媒体列表</a></p></div>"+
+					mediaPageFoot()), nil, keep)
 			return keep
 		}
 		_ = writeResponse(bw, req, 303, htmlContent, []byte("ok"),
@@ -1490,7 +1499,7 @@ func (s *runtimeState) mediaFacePage() string {
 			"<button type=\"submit\">生成转发链接</button></form></div>")
 	} else {
 		b.WriteString("<div class=\"card\"><h2>粘贴直链，生成转发链接</h2>" +
-			"<p class=\"note\">公开转发已关闭（MEDIA_PUBLIC_FETCH），" +
+			"<p class=\"note\">公开转发已关闭，" +
 			"媒体库列表与播放不受影响。</p></div>")
 	}
 	b.WriteString("<div class=\"card\"><h2>媒体库</h2>")
@@ -2207,7 +2216,10 @@ func (s *runtimeState) mediaImg(bw *bufio.Writer, req *requestHead, keep bool) b
 		return keep && req.keepAlive && complete
 	}
 	ct := strings.ToLower(resp.Header.Get("Content-Type"))
-	if resp.StatusCode == 300 ||
+	// Error statuses are never relayed body-first, same as
+	// prog/segment: a 404 labelled image/* used to stream
+	// its upstream error body verbatim.
+	if resp.StatusCode >= 400 || resp.StatusCode == 300 ||
 		!strings.HasPrefix(ct, "image/") || resp.ContentLength > 8<<20 {
 		s.mediaRecord(mediaStat{At: start.Unix(), Kind: "img",
 			Entry: mediaEntryKind(s, req),
@@ -2235,7 +2247,7 @@ func (s *runtimeState) mediaStatsJSON() []byte {
 	doc := map[string]interface{}{
 		"items": len(st.Items), "today_out": st.Daily[today],
 		"week_out": week, "daily_out": st.Daily,
-		"recent": st.Stats, "node_bytes": "未接入（不估算冒充实测）",
+		"recent": st.Stats, "node_bytes": "见流量统计卡（TCP/UDP/WS，只计与客户端往来的一腿）",
 	}
 	raw, _ := json.Marshal(doc)
 	return raw
@@ -2737,9 +2749,11 @@ func (s *runtimeState) mediaFetchSeg(bw *bufio.Writer, req *requestHead,
 }
 
 // mediaDivisionCard is the in-console traffic-division card:
-// entry link, honest rerouting gauge from real media bytes, and
-// the plain statement that node bytes are not measured here.
-// Empty library claims no rerouting benefit.
+// entry link and honest rerouting gauge from real media bytes.
+// Node bytes are measured on the traffic card (TCP/UDP/WS,
+// client leg only); this card says the same, in the same
+// words, instead of claiming they are unmeasured. Empty
+// library claims no rerouting benefit.
 func (s *runtimeState) mediaDivisionCard() string {
 	if !s.mediaEnabled() {
 		return `<div class="card"><label>媒体库</label>` +
@@ -2766,8 +2780,10 @@ func (s *runtimeState) mediaDivisionCard() string {
 	b.WriteString(`<p class="note">库里 ` + strconv.Itoa(items) +
 		` 件；近 7 天媒体传输 ` +
 		strconv.FormatInt(week/1024/1024, 10) +
-		` MB（本站真账）。节点字节未接入统计，不估算冒充实测，` +
-		`改道占比等真账积累后再调默认。</p>`)
+		` MB（本站真账）。节点字节已在流量统计卡按 TCP/UDP/WS ` +
+		`分开记账，只计与客户端往来的一腿（进为客户端发来、` +
+		`出为发回客户端），与目标往来的一腿不计；` +
+		`改道占比对照两卡真账再调默认。</p>`)
 	b.WriteString(`<input type="hidden" id="media-entry" value="` +
 		html.EscapeString(entry) + `">` +
 		`<button type="button" data-copy-from="media-entry" ` +

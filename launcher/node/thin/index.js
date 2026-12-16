@@ -510,11 +510,11 @@ const ABOUT = '<!doctype html><html lang="en"><head><meta charset="utf-8"><title
 const ADMIN_HEAD = '<!doctype html><html lang="zh"><head><meta charset="utf-8">' +
   '<meta name="viewport" content="width=device-width,initial-scale=1">' +
   '<title>Driftline Admin · Driftline</title>' +
-  '<style>body{font-family:system-ui,sans-serif;background:#0e1420;' +
-  'color:#e8eef7;max-width:640px;margin:40px auto;padding:0 16px 96px}' +
-  'label{display:block;margin:14px 0 4px}input{width:100%;padding:8px;box-sizing:border-box}' +
-  'button{margin-top:18px;padding:10px 22px}' +
-  '.note{color:#9fb3c8;font-size:14px}.err{color:#ff9c9c}</style>' +
+  '<style>body{color-scheme:dark;font-family:system-ui,sans-serif;background:#0d1117;' +
+  'color:#e6edf3;max-width:640px;margin:40px auto;padding:0 16px 96px}' +
+  'label{display:block;margin:14px 0 4px}input{width:100%;padding:8px;box-sizing:border-box;background:#0d1117;color:#e6edf3;border:1px solid #30363d}' +
+  'button{margin-top:18px;padding:10px 22px;background:#1f6feb;color:#fff;border:0}input,button{border-radius:6px}' +
+  '.note{color:#8b949e;font-size:14px}.err{color:#ff9c9c}</style>' +
   '</head><body><h1>Driftline Admin</h1>';
 const ADMIN_FORM = '<form method="post" action="/admin/login">' +
   '<label>Password · 管理员口令</label><input type="password" name="password" autocomplete="current-password">' +

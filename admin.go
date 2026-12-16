@@ -2310,6 +2310,30 @@ func (s *runtimeState) applyRelayToggle(on bool, restart bool) {
 		on = false
 		restart = false
 	}
+	// Response-first window (tunnel-origin console save):
+	// record the signal instead of writing relay.want, so
+	// stopping/restarting the connector cannot cut the
+	// save response travelling through that connector.
+	// The deferred executor revalidates and signals after
+	// the response flushes. An on/restart still clears
+	// disableArgo now (form/subscription state), but
+	// tunnelUp is left for the connector's own report.
+	action := "on"
+	switch {
+	case !on:
+		action = "off"
+	case restart:
+		action = "restart"
+	}
+	if s.recordDeferredConnectorDrive(action) {
+		if on {
+			s.mu.Lock()
+			s.disableArgo = false
+			s.linkGen++
+			s.mu.Unlock()
+		}
+		return
+	}
 	s.mu.Lock()
 	s.disableArgo = !on
 	s.linkGen++
@@ -2654,7 +2678,7 @@ func (s *runtimeState) respondAdmin(bw *bufio.Writer, req *requestHead, body cov
 		} else if q == "restart" {
 			msg = "已保存，部分设置重启后生效。"
 		} else if q == "queued" {
-			msg = "已排队执行（连接器重启进行中），稍后刷新本页确认结果。"
+			msg = "已排队执行（引擎/连接器处理中），稍后刷新本页确认结果。"
 		}
 		if scope == "secret" {
 			return s.adminWrite(bw, req, 200,
@@ -2678,24 +2702,64 @@ func (s *runtimeState) respondAdmin(bw *bufio.Writer, req *requestHead, body cov
 		if !s.adminCSRFOK(sess, form) {
 			return s.adminWrite(bw, req, 403, adminPage("已拒绝", "<p class=\"err\">表单已过期，请刷新重试。</p>"), nil, keep)
 		}
-		restart, err := s.adminSaveEpoch(scope, form, &sess.epoch)
+		// Response-first connector signal: a save arriving
+		// through the tunnel defers relay.want until after
+		// this response flushes (see adminSavePlan), so
+		// stopping/restarting the connector cannot cut the
+		// panel connection carrying the answer.
+		result, err := s.adminSaveHTTP(scope, form, &sess.epoch,
+			s.tunnelOrigin(req))
+		scheduleDeferred := func() {
+			if result.deferred != nil {
+				fn := result.deferred
+				delay := adminSaveConnectorDelay
+				go func() {
+					time.Sleep(delay)
+					fn()
+				}()
+			}
+		}
 		if err == nil && scope == "secret" {
 			consoleLogPush("[ok] 控制台配置已保存")
 		}
 		if err != nil {
 			msg := err.Error()
-			if !strings.Contains(msg, "未保存") {
+			if !strings.Contains(msg, "未保存") &&
+				!strings.Contains(msg, "已保存") {
 				msg += "（未保存）"
 			}
-			return s.adminWrite(bw, req, 500, adminPage("保存失败",
+			// adminWrite flushes inside writeResponse; only
+			// then may the deferred connector signal land.
+			keepOut := s.adminWrite(bw, req, 500, adminPage("保存失败",
 				"<p class=\"err\">保存失败："+html.EscapeString(msg)+"</p>"), nil, keep)
+			scheduleDeferred()
+			return keepOut
+		}
+		if result.disrupt {
+			// The connector carrying this panel is about to
+			// stop/restart: answer 200 with an intermediate
+			// page and no redirect, instead of a 303 back to
+			// the old (possibly dead/renamed) domain. Close
+			// the connection so the browser does not reuse
+			// the tunnel connection that is going away.
+			keepOut := s.adminWrite(bw, req, 200, adminPage("已保存",
+				"<p class=\"ok\">设置已保存，连接器正在按新设置停止/重启。</p>"+
+					"<p class=\"note\">本页不会自动跳转，避免跳回已失效的旧地址。"+
+					"临时域名可能变化；请稍等几秒后用直连入口或新域名重新打开控制台确认。</p>"),
+				nil, false)
+			scheduleDeferred()
+			return keepOut
 		}
 		loc := base + "?saved=1"
-		if restart {
+		if result.queued {
+			loc = base + "?saved=queued"
+		} else if result.restart {
 			loc = base + "?saved=restart"
 		}
-		return s.adminWrite(bw, req, 303, adminPage("已保存", "<p class=\"ok\">已保存。</p>"),
+		keepOut := s.adminWrite(bw, req, 303, adminPage("已保存", "<p class=\"ok\">已保存。</p>"),
 			[]headerPair{{"Location", loc}}, keep)
+		scheduleDeferred()
+		return keepOut
 	default:
 		s.writeError(bw, req, 404, keep)
 		return keep
@@ -3672,13 +3736,84 @@ func (s *runtimeState) adminSave(scope string, form url.Values) (bool, error) {
 	return s.adminSaveEpoch(scope, form, nil)
 }
 
+// adminSavePlan carries the HTTP save path's response-first
+// connector handling. A save that arrives through the
+// tunnel must not write relay.want before its own response
+// flushes: stopping/restarting the connector first cuts
+// the panel connection and the 303 lands on a dead domain
+// (502). Persist still happens synchronously; only the
+// connector signal is deferred ~1s past the flush, and a
+// disruptive (off/restart) deferred signal answers with a
+// 200 intermediate page instead of a redirect to the old
+// domain. Direct-origin saves keep the synchronous signal
+// (their response does not travel the connector, and the
+// operator gets immediate effect).
+type adminSavePlan struct {
+	deferConnector bool
+	gen            uint64
+	disrupt        bool // deferred signal stops/restarts the connector
+	queued         bool // engine rebuild queued behind the claim
+	deferred       func()
+}
+
+type adminSaveResult struct {
+	restart  bool
+	disrupt  bool
+	queued   bool
+	deferred func()
+}
+
+// adminSaveConnectorDelay is how long after the response
+// flush the deferred connector signal lands: long enough
+// for the intermediate page to reach the browser through
+// the connector it is about to stop/restart.
+var adminSaveConnectorDelay = time.Second
+
+func (s *runtimeState) adminSaveHTTP(scope string, form url.Values, epoch *uint64, deferConnector bool) (adminSaveResult, error) {
+	plan := &adminSavePlan{deferConnector: deferConnector}
+	restart, err := s.adminSaveEpochPlan(scope, form, epoch, plan)
+	return adminSaveResult{
+		restart:  restart,
+		disrupt:  plan.disrupt,
+		queued:   plan.queued,
+		deferred: plan.deferred,
+	}, err
+}
+
 // adminSaveEpoch is adminSave with the caller's session epoch:
 // a password change (dropAllSessions) landing while the save
 // was being prepared must not let the kicked session's write
 // land. The epoch is re-checked immediately before persist.
 func (s *runtimeState) adminSaveEpoch(scope string, form url.Values, epoch *uint64) (bool, error) {
+	return s.adminSaveEpochPlan(scope, form, epoch, nil)
+}
+
+func (s *runtimeState) adminSaveEpochPlan(scope string, form url.Values, epoch *uint64, plan *adminSavePlan) (bool, error) {
 	adminSaveMu.Lock()
 	defer adminSaveMu.Unlock()
+	// Hard-off snapshot before the save: releasing
+	// OFFLINE_MODE/TUNNEL_MODE=off hot must produce a relay
+	// signal (see the tail), which neither the toggle
+	// switch nor driveConnector's launcher-owned early
+	// return used to emit.
+	hardOffBefore := s.tunnelIntent().offline || reachTunnelModeOff(s)
+	if plan != nil && plan.deferConnector {
+		plan.gen = s.beginDeferredConnectorDrive()
+		defer func() {
+			// Hand the window to the caller even on an early
+			// validation/persist error, and even when this
+			// save recorded nothing: the timer is scheduled
+			// after the response flushes, so a signal
+			// recorded in the gap (watchdog, reconcile) still
+			// lands response-first instead of being dropped
+			// with the invalidated earlier timer or cutting
+			// the response. The executor closes the window.
+			action := s.pendingDeferredConnectorDrive()
+			gen := plan.gen
+			plan.deferred = func() { s.executeDeferredConnectorDrive(gen) }
+			plan.disrupt = action == "off" || action == "restart"
+		}()
+	}
 	// Snapshot node keys before the save: only a real change
 	// re-applies the manual form.
 	// 隧道开关/凭据/域名也在内：热开隧道后 form（wantConnector/
@@ -3866,6 +4001,68 @@ func (s *runtimeState) adminSaveEpoch(scope string, form url.Values, epoch *uint
 			}
 		}
 	}
+	// Stock pair, no ownership marker, saved as-is (G2 P1):
+	// the whole-form save submits the configured token+host
+	// unchanged, so the change-set loop above skipped both
+	// fields -- no marker, no publish, no restart signal --
+	// and the connector kept running quick off an environ
+	// that never received the settings pair while adopt
+	// published the fixed hostname dead. An as-is save of a
+	// usable pair is a relay decision: take ownership now.
+	// Only the settings-sourced half (or halves) is sealed
+	// under the marker; a panel/profile/default half stays
+	// owned by its layer (sealing it would adopt a stock
+	// copy and pin it against panel rotation, the bugfix4
+	// guard), but the effective pair is published either
+	// way. Injecting the settings half into updates makes
+	// secretChanged/hostChanged below true, which is what
+	// writes RELAY_CONSOLE, publishes and signals restart.
+	// A complete panel pair (neither half settings-sourced)
+	// is not adopted: the environ already carries it.
+	relayPublishPair := map[string]string(nil)
+	formPairAsIs := false
+	if scope == "secret" {
+		curSecret := s.configuredRelayValue("TUNNEL_SECRET")
+		curHost := s.configuredRelayValue("PUBLIC_HOST")
+		formSecret, secretPresent := form["TUNNEL_SECRET"]
+		formHost, hostPresent := form["PUBLIC_HOST"]
+		clearFlag := func(key string) bool {
+			return len(form[key+"__clear"]) > 0 &&
+				form[key+"__clear"][0] == "1"
+		}
+		if secretPresent && hostPresent &&
+			len(formSecret) > 0 && len(formHost) > 0 &&
+			curSecret != "" && curHost != "" &&
+			strings.TrimSpace(formSecret[0]) == curSecret &&
+			strings.TrimSpace(formHost[0]) == curHost &&
+			!clearFlag("TUNNEL_SECRET") && !clearFlag("PUBLIC_HOST") {
+			formPairAsIs = true
+		}
+		if formPairAsIs && !s.relayConsoleOwned() {
+			if host := normalizeRelayHost(curHost); host != "" &&
+				!isTempRelayHost(host) {
+				settingsSourced := func(key, val string) bool {
+					return s.envSourceLayer(key) == "console" &&
+						!s.sourceCopyValue(key, val) &&
+						!s.buildDefaultCopyValue(key, val)
+				}
+				secretStock := settingsSourced("TUNNEL_SECRET", curSecret)
+				hostStock := settingsSourced("PUBLIC_HOST", curHost)
+				if secretStock || hostStock {
+					if secretStock {
+						updates["TUNNEL_SECRET"] = curSecret
+					}
+					if hostStock {
+						updates["PUBLIC_HOST"] = host
+					}
+					relayPublishPair = map[string]string{
+						"TUNNEL_SECRET": curSecret,
+						"PUBLIC_HOST":   host,
+					}
+				}
+			}
+		}
+	}
 	// Relay ownership is taken only by a real relay change: an
 	// unrelated save while the tunnel is on must not write
 	// RELAY_CONSOLE or mirror the credential/hostname into
@@ -3983,6 +4180,38 @@ func (s *runtimeState) adminSaveEpoch(scope string, form url.Values, epoch *uint
 		if mode, ok := updates["TUNNEL_MODE"]; ok && mode == "fixed" &&
 			(effSecret == "" || effHost == "") {
 			return restart, fmt.Errorf("隧道模式 fixed 须与隧道令牌+固定域名成对填写；临时隧道请选 quick 或清空令牌与域名")
+		}
+		// Mirror image (G2 P1): quick must not coexist with a
+		// credential pair. The connector ignores the pair
+		// under quick and runs a temporary tunnel, while the
+		// configured fixed hostname still reads as the live
+		// entrance -- the dead-domain loop. Reject with the
+		// way out spelled instead of auto-clearing the pair:
+		// silently deleting a credential the operator may
+		// still need (防误删) is worse than one refused save.
+		// Triggered by selecting quick, by touching the relay
+		// fields under an effective quick, or by an as-is
+		// whole-form save that submits quick+pair; an
+		// unrelated constructed save without relay fields is
+		// not blocked by stock residue, and a save that turns
+		// the tunnel explicitly off is never blocked either.
+		effMode := strings.ToLower(strings.TrimSpace(s.getEnv("TUNNEL_MODE", "")))
+		if v, ok := updates["TUNNEL_MODE"]; ok {
+			effMode = strings.ToLower(strings.TrimSpace(v))
+		}
+		quickSelected := false
+		if raw, present := form["TUNNEL_MODE"]; present && len(raw) > 0 &&
+			strings.EqualFold(strings.TrimSpace(raw[0]), "quick") {
+			quickSelected = true
+		}
+		relayTouched := modeChanged || secretChanged || hostChanged ||
+			formPairAsIs || (relayToggled && relayOn)
+		turningOff := updates["TUNNEL_ENABLE"] == "0" ||
+			envTruthy(updates["OFFLINE_MODE"])
+		if scope == "secret" && effMode == "quick" &&
+			(effSecret != "" || effHost != "") &&
+			(quickSelected || relayTouched) && !turningOff {
+			return restart, fmt.Errorf("隧道模式 quick（临时域名）不能与隧道令牌/固定域名同时保存：要用临时隧道请先清空令牌与固定域名再选 quick；要用固定域名请选 fixed 或留空。未保存，凭据不会被自动清除")
 		}
 	}
 	// OFFLINE_MODE console decision also clears the DISABLE_ARGO
@@ -4116,17 +4345,95 @@ func (s *runtimeState) adminSaveEpoch(scope string, form url.Values, epoch *uint
 		}
 	}
 	if relaySaved {
-		publishRelayEnv(updates)
+		if len(relayPublishPair) > 0 {
+			// As-is stock-pair takeover: publish the
+			// effective pair even when only the
+			// settings-sourced half was sealed into
+			// updates (the other half is panel/profile
+			// owned and must reach the connector without
+			// being copied into settings).
+			publish := make(map[string]string, len(updates)+2)
+			for k, v := range updates {
+				publish[k] = v
+			}
+			for k, v := range relayPublishPair {
+				publish[k] = v
+			}
+			publishRelayEnv(publish)
+		} else {
+			publishRelayEnv(updates)
+		}
 	}
+	reachChanged := false
+	for _, key := range reachKeys {
+		if v, ok := updates[key]; ok && v != reachBefore[key] {
+			reachChanged = true
+			break
+		}
+	}
+	// Manual-save heal: a save with no reach change (the
+	// unchanged-field skip above leaves relayToggled and
+	// reachChanged both false) used to apply nothing, so
+	// pressing 保存/应用 over a warming/stopped/download/
+	// refused/hard-failed connector signalled nothing and
+	// the card sat dead until the watchdog ladder -- or
+	// forever for terminal hard failures. When the form
+	// wants a connector that is not up (a hard verdict
+	// outranks a stale up flag), the tail below re-applies
+	// the form unconditionally and driveConnector's manual
+	// heal signals on/restart. No tunnel intent (explicit
+	// or hard off, NODE_WS off with no request) derives
+	// wantConnector=false and never misfires; a live tunnel
+	// is not bounced by an unrelated save.
+	healApply, healSignal := false, false
+	if deriveForm(s.currentFormInput()).wantConnector {
+		reason := s.linkFailure()
+		s.mu.RLock()
+		up := s.tunnelUp
+		s.mu.RUnlock()
+		healApply = !up || hardLinkFailure(reason)
+		healSignal = healApply && connectorHealSignalReason(reason)
+	}
+	// Relay signal decision, including the hard-off release
+	// transition: OFFLINE_MODE/TUNNEL_MODE=off cleared hot
+	// while the tunnel is wanted used to produce no signal
+	// at all (no toggle change, and driveConnector treats a
+	// requested tunnel as launcher-owned), so the connector
+	// stayed off until a restart. Release writes "on"
+	// directly -- through the same response-first deferral
+	// when this save arrived via the tunnel. An explicit
+	// TUNNEL_ENABLE=0 still wins: then nothing is requested
+	// and the form wants no connector.
+	relayAction, relayActionRestart, relayActionSet := false, false, false
 	switch {
 	case relayToggled && !relayOn:
-		s.applyRelayToggle(false, false)
+		relayAction, relayActionSet = false, true
 	case relayRestart && s.tunnelRequested():
 		// Token/host edited while the relay is (now) requested:
 		// restart the connector in place with the new values.
-		s.applyRelayToggle(true, true)
+		relayAction, relayActionRestart, relayActionSet = true, true, true
 	case relayToggled:
-		s.applyRelayToggle(relayOn, false)
+		relayAction, relayActionSet = relayOn, true
+	}
+	hardOffAfter := s.tunnelIntent().offline || reachTunnelModeOff(s)
+	if hardOffBefore && !hardOffAfter && !relayActionSet &&
+		(s.tunnelIntent().requested ||
+			deriveForm(s.currentFormInput()).wantConnector) {
+		relayAction, relayActionSet = true, true
+	}
+	if (relayActionSet || reachChanged || healSignal) &&
+		(plan == nil || !plan.deferConnector) {
+		// Synchronous save taking over the connector state:
+		// cancel any pending deferred signal from an earlier
+		// tunnel-origin save so its timer cannot re-drive
+		// (or re-restart) after this save already landed. A
+		// heal save whose verdict signals nothing (empty/
+		// unknown) does not cancel: the pending signal is
+		// still the only rescue in flight.
+		s.cancelDeferredConnectorDrive()
+	}
+	if relayActionSet {
+		s.applyRelayToggle(relayAction, relayActionRestart)
 	}
 	if _, ok := updates["NODE_HOST"]; ok {
 		// Drop the cached detected address so clearing the manual
@@ -4135,12 +4442,20 @@ func (s *runtimeState) adminSaveEpoch(scope string, form url.Values, epoch *uint
 		s.serverIP = ""
 		s.mu.Unlock()
 	}
-	for _, key := range reachKeys {
-		if v, ok := updates[key]; ok && v != reachBefore[key] {
-			s.applyForm(true)
-			s.refreshSubscription()
-			break
-		}
+	outcome := rebuildNone
+	if reachChanged || healApply {
+		// Suppress the heal signal when this save already
+		// signalled on/restart itself (toggle, credential,
+		// hard-off release): one press, one signal. The
+		// form still re-applies either way. A tunnel-origin
+		// heal records its restart in the deferred slot, so
+		// the response flushes before the connector it
+		// arrived through is restarted (plan.disrupt then
+		// answers the intermediate page, never a redirect
+		// back to the moving domain).
+		_, outcome = s.applyFormOutcomeHeal(true,
+			relayActionSet && relayAction)
+		s.refreshSubscription()
 	}
 	for _, key := range []string{"NODE_HOST", "NODE_PORT", "UDP_LAX", "AS_TAG",
 		"CHANNEL_MODE", "CHANNEL_PROTOCOL", "ACCESS_TOKEN"} {
@@ -4151,6 +4466,21 @@ func (s *runtimeState) adminSaveEpoch(scope string, form url.Values, epoch *uint
 			s.refreshSubscription()
 			break
 		}
+	}
+	if outcome == rebuildQueued && plan != nil {
+		// The rebuild claim was busy: a coalesced retry will
+		// build the latest form. Answer queued, not saved=1,
+		// and do not hold the response for the build.
+		plan.queued = true
+	}
+	if outcome == rebuildFailed {
+		// Settings persisted, engine did not switch: say so
+		// instead of the old false saved=1. The form was
+		// rolled back to what the engine actually runs and
+		// the periodic reconcile retries on the ladder; any
+		// deferred connector signal still executes after
+		// this error response flushes.
+		return restart, fmt.Errorf("设置已保存，但引擎重建失败，节点仍按上一配置运行（状态卡已标注）；稍后刷新确认，仍异常请重启节点")
 	}
 	return restart, nil
 }

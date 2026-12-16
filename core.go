@@ -1290,10 +1290,13 @@ func randomLoopbackPort(avoid map[int]bool) (int, error) {
 // chain: OFFLINE_MODE=false next to DISABLE_ARGO=1 must still mean off,
 // and the alias lookup would return the "false" first and never see it.
 // The truthy set matches the launchers (1/true/yes/on) so the two sides
-// cannot disagree about whether the tunnel was asked for.
+// cannot disagree about whether the tunnel was asked for. "enabled"
+// is in the set too (G2 P1): TUNNEL_ENABLE=enabled displayed as on
+// in the console while tunnelRequested read it as off, so the
+// switch lied about the effective state.
 func envTruthy(v string) bool {
 	switch strings.ToLower(strings.TrimSpace(v)) {
-	case "1", "true", "yes", "on":
+	case "1", "true", "yes", "on", "enabled":
 		return true
 	}
 	return false

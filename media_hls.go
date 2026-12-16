@@ -755,8 +755,17 @@ func mediaRewriteTargetOK(abs, baseURL *url.URL) bool {
 // mediaRewriteTargetOKMode with public=true drops the
 // playlist-base-port allowance: public children may only
 // use port 80/443, whatever port the playlist itself used.
+// Public mode also dead-links an http child of an https
+// playlist base: signing it would make the segment fetch
+// downgrade a link the visitor pasted as https (the fetch
+// gate refuses downgrade redirects, but a signed http
+// target is no redirect). Relative and protocol-relative
+// children inherit the base scheme and are unaffected.
 func mediaRewriteTargetOKMode(abs, baseURL *url.URL, public bool) bool {
 	if abs.User != nil || abs.Hostname() == "" {
+		return false
+	}
+	if public && baseURL.Scheme == "https" && abs.Scheme == "http" {
 		return false
 	}
 	host := strings.ToLower(abs.Hostname())
@@ -1158,8 +1167,11 @@ func (s *runtimeState) mediaHLSPlaylistMode(bw *bufio.Writer,
 	if f.item != nil && f.item.Referer != "" {
 		hdr["Referer"] = f.item.Referer
 	}
-	resp, final, err := s.mediaFetchAllowed(ctx, target, "GET", hdr,
-		f.public, allowedPort)
+	// Public mode refuses https->http redirect downgrades,
+	// same as the public stream route: a pasted https
+	// playlist must not silently become a cleartext fetch.
+	resp, final, err := s.mediaFetchAllowedMode(ctx, target, "GET", hdr,
+		f.public, allowedPort, f.public)
 	if err != nil || resp.StatusCode >= 400 {
 		status := 502
 		if resp != nil {
@@ -1252,9 +1264,26 @@ func (s *runtimeState) mediaHLSPlaylistRespCancelMode(bw *bufio.Writer,
 		s.writeError(bw, req, 502, keep)
 		return keep
 	}
+	// Counting口径: the rewritten playlist body is counted
+	// once, under media (mediaRecord below: In = raw bytes
+	// fetched, Out = rewritten bytes sent, headers uncounted
+	// -- the same口径 as segment/prog/img streams, which
+	// write manually and never touch the site ledger).
+	// writeResponse would also add header+body to site, so
+	// the same body landed in both categories and inflated
+	// the category sum. Detach req.state for this one write
+	// (its only use there is the site ledger) and restore it
+	// immediately; wire bytes are unchanged.
+	var savedState *runtimeState
+	if req != nil {
+		savedState, req.state = req.state, nil
+	}
 	werr := writeResponse(bw, req, 200, "application/vnd.apple.mpegurl",
 		[]byte(out), []headerPair{{"Cache-Control", "private, no-store"},
 			{"Referrer-Policy", "no-referrer"}}, keep)
+	if req != nil {
+		req.state = savedState
+	}
 	outBytes := int64(len(out))
 	if werr != nil || req.method == "HEAD" {
 		outBytes = 0 // HEAD sends headers only; claim no body bytes
@@ -1334,8 +1363,8 @@ func (s *runtimeState) mediaHLSSegmentMode(bw *bufio.Writer, req *requestHead,
 	// Public mode passes f.public as the strict-policy flag:
 	// every hop, first and redirects alike, must use port
 	// 80/443, whatever port the signed target named.
-	resp, final, err := s.mediaFetchAllowed(ctx, target, req.method, hdr,
-		f.public, allowedPort)
+	resp, final, err := s.mediaFetchAllowedMode(ctx, target, req.method, hdr,
+		f.public, allowedPort, f.public)
 	if err != nil {
 		s.mediaRecord(mediaStat{At: start.Unix(), Item: f.id,
 			Kind: "hls-seg", Entry: mediaEntryKind(s, req),
@@ -1600,8 +1629,8 @@ func (s *runtimeState) mediaSniffPlaylistMode(ctx context.Context,
 		hdr["Referer"] = f.item.Referer
 	}
 	probeStart := time.Now()
-	resp, final, err := s.mediaFetchAllowed(probeCtx, target,
-		"GET", hdr, f.public, allowedPort)
+	resp, final, err := s.mediaFetchAllowedMode(probeCtx, target,
+		"GET", hdr, f.public, allowedPort, f.public)
 	if err != nil {
 		return false, false
 	}

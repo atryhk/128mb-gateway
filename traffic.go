@@ -29,7 +29,14 @@ package main
 //     counted once in each direction); a node relay (tcp/udp/
 //     ws) reports the client-facing leg only (in = bytes read
 //     from the client, out = bytes written back to the client)
-//     and never the target-facing leg. TLS/TCP/IP headers,
+//     and never the target-facing leg. Media counts body bytes
+//     only. Presence traffic, UDP game datagrams, the encrypted
+//     tunnel leg and this process's own other outbound traffic
+//     are not in this ledger at all. Connection counts are not
+//     one definition either: tcp counts accepted connections
+//     including ones that never authenticate, ws counts
+//     accepted connections including failed handshakes, and udp
+//     counts each new peer once. TLS/TCP/IP headers,
 //     retransmissions and keepalive overhead are NOT included.
 //     The category sum is therefore not an interface total: the
 //     gap to the interface counters is a residual (headers,
@@ -144,6 +151,26 @@ var trafficNow = time.Now
 
 func trafficDayKey(t time.Time) string {
 	return t.Format("2006-01-02")
+}
+
+// trafficDayZoneLabel names the zone the daily buckets use
+// (the server's local zone, with its current UTC offset) so
+// "today" on the cards is never read as the viewer's day.
+func trafficDayZoneLabel() string {
+	name, off := trafficNow().Zone()
+	sign := "+"
+	if off < 0 {
+		sign = "-"
+		off = -off
+	}
+	label := fmt.Sprintf("UTC%s%02d:%02d", sign, off/3600, off%3600/60)
+	if sec := off % 60; sec != 0 {
+		label += fmt.Sprintf(":%02d", sec)
+	}
+	if name != "" {
+		return "服务器时区 " + name + "（" + label + "）"
+	}
+	return "服务器时区（" + label + "）"
 }
 
 // trafficLoadLocked reads the sealed state once. Caller holds
@@ -482,12 +509,20 @@ func (s *runtimeState) trafficManualLineFor(public bool) string {
 		}
 		return "全站汇总·后台填写：未填写（在后台变量 TRAFFIC_MANUAL_TOTAL_BYTES 填写真值后显示）" + notePart
 	}
-	n, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil || n < 0 {
+	// Same parse as the backend save path (ParseUint 64), so
+	// every value the backend accepted also displays here:
+	// values above MaxInt64 saturate instead of reading as
+	// unrecognisable.
+	u, err := strconv.ParseUint(raw, 10, 64)
+	if err != nil {
 		if public {
 			return "全站汇总·后台填写：未填写" + notePart
 		}
 		return "全站汇总·后台填写：填写值无法识别（请填纯数字字节数），当前不显示汇总数" + notePart
+	}
+	n := int64(math.MaxInt64)
+	if u <= math.MaxInt64 {
+		n = int64(u)
 	}
 	return fmt.Sprintf("全站汇总·后台填写：%s（%d 字节）", trafficFmtBytes(n), n) + notePart
 }
@@ -586,10 +621,13 @@ func (s *runtimeState) trafficCardHTML() string {
 	today, total := s.trafficSnapshot()
 	var b strings.Builder
 	b.WriteString(`<div class="card"><strong>流量统计</strong> ` +
-		`<span class="muted">本站真实自动统计：应用层实际进出字节（不含协议头与重传），按日保留 90 天，重启不丢。` +
+		`<span class="muted">本站真实自动统计：应用层实际进出字节（不含协议头与重传），按日保留 90 天，重启不丢；` +
+		`今日按` + html.EscapeString(trafficDayZoneLabel()) + `分日。` +
 		`口径：各分类计数点不同——站点按与访客往来的 HTTP 字节计；` +
-		`媒体进为从源站取回、出为发给播放端，同一内容进出各计一次（双腿）；` +
-		`节点 TCP/UDP/WS 只计与客户端往来的一腿（进为客户端发来、出为发回客户端），与目标往来的一腿不计。</span>`)
+		`媒体进为从源站取回、出为发给播放端，只计正文（body）字节，同一内容进出各计一次（双腿）；` +
+		`节点 TCP/UDP/WS 只计与客户端往来的一腿（进为客户端发来、出为发回客户端），与目标往来的一腿不计。` +
+		`在线状态（presence）、UDP 游戏报文、隧道加密腿、本进程自身对外流量不在账内。` +
+		`连接数定义不同：TCP 按接入计（含未鉴权的），WS 按接入计（含失败握手的），UDP 按新对端（peer）计，不可直接相加比较。</span>`)
 	for _, kind := range trafficKinds {
 		t, tot := today[kind], total[kind]
 		// Site/media connection counts are not recorded by any
@@ -638,8 +676,9 @@ func (s *runtimeState) trafficPublicHTML() string {
 	today, total := s.trafficSnapshot()
 	var b strings.Builder
 	b.WriteString(`<div class="card"><strong>本站流量</strong> ` +
-		`<span class="muted">本站服务与媒体的真实流量统计。各分类计数点不同：本站服务按与访客往来的字节计；` +
-		`媒体进为从源站取回、出为发给播放端，同一内容进出各计一次。</span>`)
+		`<span class="muted">本站服务与媒体的真实流量统计，今日按` + html.EscapeString(trafficDayZoneLabel()) + `分日。` +
+		`各分类计数点不同：本站服务按与访客往来的字节计；` +
+		`媒体进为从源站取回、出为发给播放端，只计正文（body）字节，同一内容进出各计一次。</span>`)
 	rows := []struct{ kind, label string }{
 		{"site", "本站服务"},
 		{"media", "媒体"},
