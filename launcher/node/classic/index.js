@@ -278,9 +278,8 @@ function rewriteExecEnviron(name, raw, safe) {
       try {
         const buf = Buffer.alloc(hi - lo);
         fs.readSync(fd, buf, 0, buf.length, lo);
-        // Rewrite every stack copy: the first needle hit
-        // can be a saved copy, not the exec environ string
-        // Go reads (CI x86 GOGC stayed abc).
+        // 栈上每处副本都改写:首个命中可能是保存的副本,
+        // 不是 Go 读的 exec environ 串(CI x86 GOGC 未改)。
         let idx = buf.indexOf(needle), hit = false;
         while (idx >= 0) {
           const payload = Buffer.from(safe + '\0');
