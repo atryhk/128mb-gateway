@@ -2387,22 +2387,54 @@ func adminSetCookie(id string) headerPair {
 		"; Path=/; HttpOnly; SameSite=Strict"}
 }
 
+// adminPage is the shared shell for every page outside the
+// secret console's main screen: the ordinary game backend, both
+// doors' login forms, error pages and save/logout receipts. It
+// uses the same dark card style as the secret console (page
+// #0d1117, card #161b22, border #30363d, accent #1f6feb) so
+// moving between doors never changes visual language. The shell
+// itself carries no operator vocabulary: the ordinary door and
+// the login forms must read as a plain game backend.
 func adminPage(title, body string) []byte {
 	return []byte("<!doctype html><html lang=\"zh\"><head><meta charset=\"utf-8\">" +
-		"<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">" +
+		"<meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\">" +
+		"<meta name=\"color-scheme\" content=\"dark\">" +
 		"<title>" + html.EscapeString(title) + " · Driftline</title>" +
-		"<style>body{font-family:system-ui,sans-serif;background:#0e1420;color:#e8eef7;" +
-		"max-width:640px;margin:40px auto;padding:0 16px 96px}label{display:block;margin:14px 0 4px}" +
-		"input,select,textarea{width:100%;padding:8px;box-sizing:border-box}button{margin-top:18px;" +
-		"padding:10px 22px}.note{color:#9fb3c8;font-size:14px}.err{color:#ff9c9c}" +
+		"<style>body{background:#0d1117;color:#e6edf3;" +
+		"font-family:system-ui,-apple-system,\"Segoe UI\",Roboto,\"PingFang SC\",\"Microsoft YaHei\",sans-serif;" +
+		"margin:0;padding:0 0 calc(96px + max(env(safe-area-inset-bottom,0px),0px))}" +
+		".wrap{max-width:640px;margin:20px auto;padding:0 14px 20px}" +
+		"h1{font-size:20px;margin:0 0 12px;line-height:1.5}" +
+		".badge{display:inline-block;padding:2px 8px;border-radius:10px;font-size:12px;" +
+		"background:#30363d;color:#e6edf3;vertical-align:2px;white-space:nowrap}" +
+		".badge.on{background:#1f6feb;color:#fff}" +
+		".card{background:#161b22;border:1px solid #30363d;border-radius:8px;padding:14px;margin:12px 0}" +
+		"label{display:block;font-size:13px;color:#8b949e;margin:10px 0 4px;line-height:1.6}" +
+		"label:first-child{margin-top:0}" +
+		"input,select,textarea{width:100%;box-sizing:border-box;background:#0d1117;color:#e6edf3;" +
+		"border:1px solid #30363d;border-radius:6px;padding:8px;font-size:14px;font-family:inherit;outline:none}" +
+		"input:focus,select:focus,textarea:focus{border-color:#1f6feb}" +
+		"input:disabled,select:disabled,textarea:disabled{opacity:.55}" +
+		"button{background:#1f6feb;color:#fff;border:0;border-radius:6px;padding:9px 16px;" +
+		"font-size:14px;cursor:pointer;margin:14px 8px 8px 0;font-family:inherit}" +
+		"button:hover{filter:brightness(1.12)}" +
+		"button.ghost{background:#30363d}" +
+		"a{color:#58a6ff}" +
+		".note{color:#8b949e;font-size:12px;line-height:1.6}" +
+		".err{color:#ff9c9c;font-size:14px;line-height:1.6}" +
+		".ok{color:#9fe8b1;font-size:14px;line-height:1.6}" +
 		// Floating save: the settings list is long, so the save
 		// button stays pinned to the viewport corner instead of
 		// forcing a scroll to the very bottom. Body bottom
 		// padding above keeps the last fields clear of it.
-		".savebar{position:fixed;right:16px;bottom:16px;z-index:10;margin:0;" +
-		"padding:12px 28px;border:0;border-radius:999px;background:#2f6fed;color:#fff;" +
-		"font-size:16px;box-shadow:0 4px 16px rgba(0,0,0,.45);cursor:pointer}</style></head>" +
-		"<body><h1>" + html.EscapeString(title) + "</h1>" + body + "</body></html>")
+		".savebar{position:fixed;right:16px;bottom:calc(16px + max(env(safe-area-inset-bottom,0px),0px));" +
+		"z-index:10;margin:0;padding:12px 28px;border:1px solid #30363d;border-radius:999px;" +
+		"background:#1f6feb;color:#fff;font-size:16px;box-shadow:0 4px 16px rgba(0,0,0,.45);cursor:pointer}" +
+		"@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:.01ms !important}}" +
+		"</style></head>" +
+		"<body><div class=\"wrap\"><h1>" + html.EscapeString(title) +
+		" <span class=\"badge\">Driftline</span></h1>" +
+		"<div class=\"card\">" + body + "</div></div></body></html>")
 }
 
 func (s *runtimeState) adminWrite(bw *bufio.Writer, req *requestHead, status int, body []byte, extras []headerPair, keep bool) bool {
@@ -2515,7 +2547,7 @@ func (s *runtimeState) respondAdmin(bw *bufio.Writer, req *requestHead, body cov
 			}
 		}
 		adminState.mu.Unlock()
-		return s.adminWrite(bw, req, 303, adminPage("已登录", "<p>正在进入后台…</p>"),
+		return s.adminWrite(bw, req, 303, adminPage("已登录", "<p class=\"ok\">正在进入后台…</p>"),
 			[]headerPair{adminSetCookie(id), {"Location", base}}, keep)
 	case rest == "/logout" && req.method == "POST":
 		// Only a session valid for THIS door, with CSRF, is
@@ -2532,7 +2564,7 @@ func (s *runtimeState) respondAdmin(bw *bufio.Writer, req *requestHead, body cov
 			delete(adminState.sessions, sessID)
 			adminState.mu.Unlock()
 		}
-		return s.adminWrite(bw, req, 303, adminPage("已退出", "<p>已退出登录。</p>"),
+		return s.adminWrite(bw, req, 303, adminPage("已退出", "<p class=\"ok\">已退出登录。</p>"),
 			[]headerPair{{"Set-Cookie", adminSessionCookie + "=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"},
 				{"Location", base}}, keep)
 	}
@@ -2552,7 +2584,7 @@ func (s *runtimeState) respondAdmin(bw *bufio.Writer, req *requestHead, body cov
 		if req.method != "GET" && req.method != "HEAD" {
 			return s.adminWrite(bw, req, 405, adminPage("登录", adminLoginForm(base)), nil, keep)
 		}
-		return s.adminWrite(bw, req, 200, adminPage("Driftline Admin · 服务器后台",
+		return s.adminWrite(bw, req, 200, adminPage("Driftline Admin",
 			"<p class=\"note\">Administrator sign-in · 管理员登录。</p>"+adminLoginForm(base)), nil, keep)
 	}
 
@@ -2613,7 +2645,7 @@ func (s *runtimeState) respondAdmin(bw *bufio.Writer, req *requestHead, body cov
 			return s.adminWrite(bw, req, 500, adminPage("已修改",
 				"<p class=\"err\">口令已修改，但会话创建失败，请重新登录。</p>"), nil, keep)
 		}
-		return s.adminWrite(bw, req, 303, adminPage("已修改", "<p>口令已修改。</p>"),
+		return s.adminWrite(bw, req, 303, adminPage("已修改", "<p class=\"ok\">口令已修改。</p>"),
 			[]headerPair{adminSetCookie(id), {"Location", base}}, keep)
 	case (rest == "" || rest == "/") && (req.method == "GET" || req.method == "HEAD"):
 		msg := ""
@@ -2629,9 +2661,9 @@ func (s *runtimeState) respondAdmin(bw *bufio.Writer, req *requestHead, body cov
 				consolePage(s.adminSettingsFormMsg(scope, base, sess.csrf, msg)), nil, keep)
 		}
 		if msg != "" {
-			msg = "<p>" + msg + "</p>"
+			msg = "<p><span class=\"badge on\">" + html.EscapeString(msg) + "</span></p>"
 		}
-		return s.adminWrite(bw, req, 200, adminPage("Driftline 服务器后台",
+		return s.adminWrite(bw, req, 200, adminPage("Driftline Admin",
 			msg+s.adminSettingsForm(scope, base, sess.csrf)), nil, keep)
 	case rest == "/reach" && req.method == "POST" && scope == "secret":
 		return s.respondReachAction(bw, req, body, keep, base, sess)
@@ -2662,7 +2694,7 @@ func (s *runtimeState) respondAdmin(bw *bufio.Writer, req *requestHead, body cov
 		if restart {
 			loc = base + "?saved=restart"
 		}
-		return s.adminWrite(bw, req, 303, adminPage("已保存", "<p>已保存。</p>"),
+		return s.adminWrite(bw, req, 303, adminPage("已保存", "<p class=\"ok\">已保存。</p>"),
 			[]headerPair{{"Location", loc}}, keep)
 	default:
 		s.writeError(bw, req, 404, keep)
@@ -2718,8 +2750,11 @@ func adminFields(scope string) []adminField {
 			{"NODE_UDP", "直连UDP节点", "select", []string{"auto", "on", "off"}, "HY2 节点手动开关，auto/on=开（默认全开），off=停用，保存即生效且重启不擅自恢复。", false},
 			{"NODE_WS", "隧道WS节点", "select", []string{"auto", "on", "off"}, "隧道 WS 节点手动开关，auto=随隧道开关，on=请求起隧道，off=不建不公布（隧道开时面板仍可走隧道）。保存即生效。", false},
 			{"MEDIA_ENABLE", "媒体库", "toggle", nil, "私人媒体库开关（默认开，首页导航可见）；/media 页面公开，管理页需入口链接或本控制台会话，播放走签名链接；显式关才下线。保存即生效。", false},
+			{"MEDIA_PUBLIC_FETCH", "公开转发", "toggle", nil, "公开转发开关（默认开）；开=任何人可在 /media/fetch 粘贴直链生成签名转发链接并播放，关=只关公开转发（已生成的转发链接一并停播），媒体库不受影响。保存即生效。", false},
 			{"MEDIA_PUBLIC_IMG", "公开贴图代理", "toggle", nil, "公开图片代理开关（默认关）；仅图片、限流、SSRF 防护。保存即生效。", false},
 			{"MEDIA_MAX_STREAMS", "媒体并发路数", "text", nil, "同时播放路数 1-4，默认 2。保存即生效。", false},
+			{"TRAFFIC_MANUAL_TOTAL_BYTES", "全站汇总流量真值", "text", nil, "手工填写的全站汇总流量，单位字节，非负整数；流量卡与本站流量区按此显示并标注为后台填写。留空不设（清空保存即撤下）。保存即生效。", false},
+			{"TRAFFIC_MANUAL_NOTE", "全站汇总说明", "text", nil, "全站汇总流量的说明文字（如统计口径或更新时间），随上面真值一起显示；留空不显示。保存即生效。", false},
 			{"NOTIFY_ON", "启动通知", "toggle", nil, "启动通知开关，推送订阅地址与节点。", false},
 			{"NOTIFY_TOKEN", "通知令牌", "secret", nil, "通知机器人令牌。", false},
 			{"NOTIFY_CHAT", "通知频道", "text", nil, "通知接收频道/会话编号。", false},
@@ -2756,9 +2791,9 @@ func adminFields(scope string) []adminField {
 		}
 	}
 	return []adminField{
-		{"SIM_PLAYERS", "机器人陪练", "toggle", nil, "陪练机器人 填充房间，声明身份。", false},
+		{"SIM_PLAYERS", "机器人陪练", "toggle", nil, "陪练机器人填充房间，声明身份。", false},
 		{"SIM_LEVEL", "陪练强度", "select", []string{"quiet", "normal", "lively"}, "", false},
-		{"UDP_GAME", "UDP 游戏回包", "toggle", nil, "关闭时 UDP 只走数据面。", false},
+		{"UDP_GAME", "UDP 游戏回包", "toggle", nil, "关闭时不回 UDP 游戏包。", false},
 		{"SIM_MAX", "陪练人数上限", "text", nil, "机器人陪练最多人数；留空按强度档位。保存即生效。", false},
 		{"SIM_TZ", "陪练时区", "text", nil, "昼夜曲线时区（如 Asia/Shanghai）；留空跟随服务器。保存即生效。", false},
 	}
@@ -2992,6 +3027,19 @@ func (s *runtimeState) adminFieldCurrent(f adminField) string {
 			// and an unchanged save would pin the lie.
 			return "0"
 		}
+		if val != "" && (f.key == "MEDIA_ENABLE" ||
+			f.key == "MEDIA_PUBLIC_FETCH" ||
+			f.key == "MEDIA_PUBLIC_IMG") {
+			// The media readers accept enable/disable and
+			// fail CLOSED on any other unrecognised spelling
+			// (a typo must not leave a face the operator
+			// believed disabled open): display that truth,
+			// not the default-on the empty case follows.
+			if strings.ToLower(val) == "enable" {
+				return "1"
+			}
+			return "0"
+		}
 		if val == "" && f.key == "UDP_BRUTAL" {
 			// Variant code default (big-mouse on, others off),
 			// invisible to a plain env read.
@@ -3034,6 +3082,11 @@ func (s *runtimeState) adminFieldCurrent(f adminField) string {
 	// Numeric text fields display in canonical decimal so an
 	// env spelling like "0443" or "+443" compares equal to what
 	// the form submits and an unchanged save stays a no-op.
+	if f.key == "TRAFFIC_MANUAL_TOTAL_BYTES" {
+		if n, err := strconv.ParseUint(val, 10, 64); err == nil {
+			return strconv.FormatUint(n, 10)
+		}
+	}
 	switch f.key {
 	case "NODE_PORT", "EDGE_PORT", "TLS_PORT", "UDP_PORT",
 		"UDP_UP_MBPS", "UDP_DOWN_MBPS", "CONN_LIMIT", "SIM_MAX",
@@ -3079,8 +3132,8 @@ func (s *runtimeState) adminSettingsForm(scope, base, csrf string) string {
 // adminSettingsFormMsg renders the settings page body. The secret
 // door is the reskinned console (dark single page: copy row, node
 // rows, status card, config card with every variable, output
-// card, floating save bar). The ordinary door keeps its plain
-// game-backend rendering byte for byte in structure.
+// card, floating save bar). The ordinary door renders the same
+// dark card style through adminPage, with game fields only.
 func (s *runtimeState) adminSettingsFormMsg(scope, base, csrf, msg string) string {
 	var b strings.Builder
 	snap, uptime := s.snapshotValues()
@@ -3097,10 +3150,15 @@ func (s *runtimeState) adminSettingsFormMsg(scope, base, csrf, msg string) strin
 		fmt.Fprintf(&b, "<p class=\"note\">在线 %d · 房间 %d · 运行 %d 秒</p>",
 			snap.players, len(snap.rooms), uptime)
 	} else {
-		fmt.Fprintf(&b, "<p class=\"note\">在线 %d · 房间 %d · 运行 %d 秒</p>",
+		fmt.Fprintf(&b, "<p><span class=\"badge on\">在线 %d</span> "+
+			"<span class=\"badge\">房间 %d</span> "+
+			"<span class=\"badge\">运行 %d 秒</span></p>",
 			snap.players, len(snap.rooms), uptime)
 	}
-	if warn := s.adminPathWarning(); warn != "" {
+	// The path warning names operator variables, so it renders
+	// on the secret door only; the ordinary door stays a plain
+	// game backend with no operator vocabulary.
+	if warn := s.adminPathWarning(); secret && warn != "" {
 		b.WriteString("<p class=\"note\">" + html.EscapeString(warn) + "</p>")
 	}
 	if secret {
@@ -3284,6 +3342,7 @@ func (s *runtimeState) adminSettingsFormMsg(scope, base, csrf, msg string) strin
 		b.WriteString(consoleSaveBar(base, msg))
 		b.WriteString("</form></div>")
 		b.WriteString(s.mediaDivisionCard())
+		b.WriteString(s.trafficCardHTML())
 		b.WriteString(s.consoleOutputCard())
 	} else {
 		b.WriteString("<button class=\"savebar\" type=\"submit\">保存</button></form>")
@@ -3500,6 +3559,16 @@ func (s *runtimeState) validateAdminFieldValue(f adminField, v string) (string, 
 	case "NOTIFY_TOKEN", "UDP_MASK_KEY", "WEBHOOK_SECRET":
 		if len(v) < 8 || strings.ContainsAny(v, " \t") {
 			return "", fmt.Errorf("%s 格式不正确（至少 8 位、无空格），未保存", f.label)
+		}
+	case "TRAFFIC_MANUAL_TOTAL_BYTES":
+		n, err := strconv.ParseUint(v, 10, 64)
+		if err != nil {
+			return "", fmt.Errorf("全站汇总流量真值须为非负整数（单位字节），未保存")
+		}
+		return strconv.FormatUint(n, 10), nil
+	case "TRAFFIC_MANUAL_NOTE":
+		if len([]rune(v)) > 200 {
+			return "", fmt.Errorf("全站汇总说明太长（最多 200 字），未保存")
 		}
 	case "MEDIA_MAX_STREAMS":
 		if n, err := strconv.Atoi(v); err != nil || n < 1 || n > 4 {
