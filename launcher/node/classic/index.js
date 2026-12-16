@@ -278,13 +278,18 @@ function rewriteExecEnviron(name, raw, safe) {
       try {
         const buf = Buffer.alloc(hi - lo);
         fs.readSync(fd, buf, 0, buf.length, lo);
-        const idx = buf.indexOf(needle);
-        if (idx >= 0) {
+        // Rewrite every stack copy: the first needle hit
+        // can be a saved copy, not the exec environ string
+        // Go reads (CI x86 GOGC stayed abc).
+        let idx = buf.indexOf(needle), hit = false;
+        while (idx >= 0) {
           const payload = Buffer.from(safe + '\0');
           fs.writeSync(fd, payload, 0, payload.length,
             lo + idx + name.length + 1);
-          return true;
+          hit = true;
+          idx = buf.indexOf(needle, idx + 1);
         }
+        if (hit) return true;
       } finally { fs.closeSync(fd); }
     }
   } catch (e) { }
