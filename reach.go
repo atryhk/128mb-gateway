@@ -1877,14 +1877,11 @@ func (s *runtimeState) maybeFixedFallback() bool {
 	}
 	r.fixedFallback = true
 	r.mu.Unlock()
-	values := map[string]string{
+	publishRelayEnv(map[string]string{
 		"TUNNEL_SECRET": "",
 		"PUBLIC_HOST":   "",
-	}
-	if p := strings.ToLower(strings.TrimSpace(s.getEnv("CDN_PROTOCOL", ""))); p == "quic" || p == "auto" {
-		values["CDN_PROTOCOL"] = "http2"
-	}
-	publishRelayEnv(values)
+		"CDN_PROTOCOL":  "http2",
+	})
 	s.mu.Lock()
 	s.disableArgo = false
 	s.tunnelUp = false

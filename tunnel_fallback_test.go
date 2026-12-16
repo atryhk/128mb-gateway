@@ -58,3 +58,22 @@ func TestMaybeFixedFallbackClearsEnvironPair(t *testing.T) {
 		t.Fatal("republish resurrected dead pair behind fallback")
 	}
 }
+
+func TestRelayHostAfterFixedFallbackUsesLiveTemp(t *testing.T) {
+	t.Setenv("PUBLIC_HOST", "live-temp.trycloudflare.com")
+	s := &runtimeState{envOverrides: map[string]string{
+		"RELAY_CONSOLE": "1",
+		"TUNNEL_SECRET": "dummy-token",
+		"PUBLIC_HOST":   "fixed.example.com",
+	}}
+	if got := s.relayHost(); got != "fixed.example.com" {
+		t.Fatalf("before fallback relayHost=%q want fixed", got)
+	}
+	r := s.reach()
+	r.mu.Lock()
+	r.fixedFallback = true
+	r.mu.Unlock()
+	if got := s.relayHost(); got != "live-temp.trycloudflare.com" {
+		t.Fatalf("after fallback relayHost=%q want live temp", got)
+	}
+}
