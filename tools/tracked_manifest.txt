@@ -1,6 +1,6 @@
 # 入仓清单：快照必须带齐的全部文件。
 # 刷新: python3 tools/check_tracked_files.py --update
-# count: 445
+# count: 446
 .gitattributes
 .github/workflows/docs.yml
 .github/workflows/launcher.yml
@@ -440,6 +440,7 @@ tunnelwrap/go.mod
 tunnelwrap/go.sum
 tunnelwrap/main.go
 tunnelwrap/probe_test.go
+tunnelwrap/protocol_matrix_test.go
 tunnelwrap/restart_test.go
 udp_game.go
 udp_game_test.go

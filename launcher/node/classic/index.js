@@ -578,6 +578,17 @@ function tunnelRequested() {
     if (truthy(built.OFFLINE_MODE)) {
         return false;
     }
+    // 控制台墓碑压过头部：保存的空/非真开关是显式清。
+    if (built.RELAY_CONSOLE === '1' && 'TUNNEL_ENABLE' in built) {
+        return truthy(built.TUNNEL_ENABLE);
+    }
+    // 文件头常量与面板变量同权（与 app.py tunnel_requested
+    // 同口径）：谓词本身须认头部，不能靠 applyDefaults 先写
+    // environ，否则 lowmem header=1 时 noEgress 末行把已请求
+    // 的隧道又判回跳过。
+    if (truthy(OFFLINE_MODE)) return false;
+    if (TUNNEL_ENABLE) return truthy(TUNNEL_ENABLE);
+    if (TUNNEL_SECRET || PUBLIC_HOST) return true;
     const bflag = (built.TUNNEL_ENABLE || '').toLowerCase();
     if (bflag) return truthy(bflag);
     // 存量别名凭据对（无控制台标记）与核心同口径认。

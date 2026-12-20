@@ -783,6 +783,19 @@ def tunnel_requested():
     built = settings()
     if _truthy(built.get("OFFLINE_MODE", "")):
         return False
+    # 控制台墓碑压过头部：保存的空/非真开关是显式清。
+    if built.get("RELAY_CONSOLE") == "1" and "TUNNEL_ENABLE" in built:
+        return _truthy(built.get("TUNNEL_ENABLE", ""))
+    # 文件头常量与面板变量同权（同权裁决）：谓词本身须认头部，
+    # 不能靠 apply_defaults 先写 environ——lowmem 判定在它之前
+    # 就可能被问到，头部 TUNNEL_ENABLE=1 却判 not requested，
+    # no_egress 末行会把已请求的隧道又判回跳过。
+    if _truthy(OFFLINE_MODE):
+        return False
+    if TUNNEL_ENABLE:
+        return _truthy(TUNNEL_ENABLE)
+    if TUNNEL_SECRET or PUBLIC_HOST:
+        return True
     flag = built.get("TUNNEL_ENABLE", "").lower()
     if flag:
         return _truthy(flag)
