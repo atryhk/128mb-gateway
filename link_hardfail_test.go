@@ -18,7 +18,8 @@ func TestHardLinkFailureCoversTerminalReasons(t *testing.T) {
 		"start",    // cf_start 返回非零
 		"cpu",      // 这台机器执行不了模块里的指令
 		"stopped",  // 起来过又死了
-		"off",      // 隧道被关/低内存档跳过隧道模块
+		"off",      // 隧道被关
+		"lowmem",   // 低内存档跳过隧道模块（出声，不再装 off）
 		"arch",     // 架构不对，模块根本映射不了
 		"libc",     // libc 版本不够
 		"noexec",   // 挂载 noexec，dlopen 不了

@@ -143,6 +143,42 @@ def main():
               "hard_off=%s gate=%s" % (app._tunnel_hard_off(),
                                        app._no_egress_hard()))
 
+    # 低内存判定矩阵（2026-12-21 同权裁决）：头部非空=真意图，
+    # 与面板变量同权，128MB 档不得静默跳过；显式关仍压过头部。
+    for label, file_cfg, env_cfg, want_forced, want_no_egress in (
+            ("lowmem header=1", {"enable": "1"}, {"LOW_MEM": "1"}, True, False),
+            ("lowmem panel=1", {}, {"LOW_MEM": "1", "TUNNEL_ENABLE": "1"}, True, False),
+            ("lowmem header=1 panel=0", {"enable": "1"},
+             {"LOW_MEM": "1", "TUNNEL_ENABLE": "0"}, False, True),
+            ("lowmem header=1 mode=off", {"enable": "1"},
+             {"LOW_MEM": "1", "TUNNEL_MODE": "off"}, False, True),
+            ("lowmem nothing", {}, {"LOW_MEM": "1"}, False, True)):
+        clear_env()
+        os.environ.pop("LOW_MEM", None)
+        set_file(**file_cfg)
+        for k, v in env_cfg.items():
+            os.environ[k] = v
+        # 不跑 apply_defaults：谓词本身须认头部，不能靠它先写 environ。
+        check("%s -> forced=%s" % (label, want_forced),
+              app._tunnel_forced_by_env() is want_forced,
+              "got %s" % app._tunnel_forced_by_env())
+        check("%s -> no_egress=%s" % (label, want_no_egress),
+              app.no_egress() is want_no_egress,
+              "got %s" % app.no_egress())
+    os.environ.pop("LOW_MEM", None)
+
+    # 控制台墓碑不许被头部复活：RELAY_CONSOLE 下保存空开关=显式清。
+    clear_env()
+    set_file(enable="1")
+    orig_settings = app.settings
+    app.settings = lambda: {"RELAY_CONSOLE": "1", "TUNNEL_ENABLE": ""}
+    try:
+        check("console tombstone beats header",
+              app._tunnel_forced_by_env() is False,
+              "got %s" % app._tunnel_forced_by_env())
+    finally:
+        app.settings = orig_settings
+
     clear_env()
     set_file()
     print("\n%d failed" % len(fails))

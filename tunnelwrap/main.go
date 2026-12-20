@@ -1012,6 +1012,23 @@ func tunnelProtocol() string {
 	return "http2"
 }
 
+// tunnelProtocolFor: stock quic/auto with no complete credential
+// pair (quick shape) forces http2 immediately instead of waiting
+// for a watchdog downgrade -- most containers block outbound UDP
+// 7844, so quic there only burns the registration window. A
+// complete pair keeps the operator's explicit transport choice.
+// Pure over (proto, token, domain) for the decision matrix test.
+func tunnelProtocolFor(proto, token, domain string) string {
+	if proto == "http2" {
+		return proto
+	}
+	if token != "" && domain != "" &&
+		!strings.HasSuffix(strings.ToLower(strings.TrimSuffix(domain, ".")), ".trycloudflare.com") {
+		return proto
+	}
+	return "http2"
+}
+
 // appliedUpstreamProxy is the value applyUpstreamProxy last
 // published into the standard proxy variables, so a later
 // cf_start can refresh its own publish when the console
@@ -1115,7 +1132,6 @@ func refuseStart(reason string) int {
 }
 
 func start(localURL string) int {
-	proto := tunnelProtocol()
 	// TUNNEL_MODE is passed through but ignored by
 	// resolveTunnelStart: the caller's switch decision plus
 	// the credential pair alone decide fixed vs quick.
@@ -1124,6 +1140,7 @@ func start(localURL string) int {
 	if refuse != "" {
 		return refuseStart(refuse)
 	}
+	proto := tunnelProtocolFor(tunnelProtocol(), token, domain)
 	mu.Lock()
 	refuseReason = ""
 	mu.Unlock()

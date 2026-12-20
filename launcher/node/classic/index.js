@@ -688,13 +688,22 @@ function lowMemActive() {
     return limit > 0 && limit <= LOW_MEM_CEILING;
 }
 
-// 操作员是否在环境变量里明确要隧道（不含密封配置里的构建默认值）。
+// 操作员是否明确要隧道：面板环境变量与文件头常量同权（总指挥
+// 裁决 2026-12-21，与 app.py _tunnel_forced_by_env 同口径）。
+// 显式关仍压过一切：硬关/软关、环境非真值、控制台保存的
+// 空/非真开关，都不许被头部值复活。
 function tunnelForcedByEnv() {
     if (tunnelHardOff() || tunnelModeOff()) return false;
     const flag = (env('TUNNEL_ENABLE') || '').toLowerCase();
     if (flag) return truthy(flag);
-    return ['TUNNEL_SECRET', 'ARGO_AUTH', 'TUNNEL_TOKEN',
-        'PUBLIC_HOST', 'ARGO_DOMAIN'].some((n) => !!env(n));
+    if (['TUNNEL_SECRET', 'ARGO_AUTH', 'TUNNEL_TOKEN',
+        'PUBLIC_HOST', 'ARGO_DOMAIN'].some((n) => !!env(n))) return true;
+    const saved = settings();
+    if (saved.RELAY_CONSOLE === '1' && 'TUNNEL_ENABLE' in saved) {
+        return truthy(saved.TUNNEL_ENABLE);
+    }
+    if (truthy(TUNNEL_ENABLE)) return true;
+    return truthy(saved.TUNNEL_ENABLE);
 }
 
 // 把 低内存档交给核心，并记一行日志。
@@ -729,10 +738,11 @@ function applyLowMem() {
 
 function noteLowMemTunnelSkip() {
     // lowmem 跳过隧道时说清后果，免得 vmess 入口消失得无声无息。
-    if (lowMemActive() && noEgress() && tunnelRequested()) {
+    if (lowMemTunnelSkip()) {
         console.log('low-memory profile: tunnel module skipped to fit ' +
-                    'small memory; the vmess node will not appear. Set ' +
-                    'TUNNEL_ENABLE=1 in the environment to force it ' +
+                    'small memory; the vmess node will not appear ' +
+                    '(LINK_FAIL=lowmem). Set TUNNEL_ENABLE=1 in the ' +
+                    'file header or the panel environment to force it ' +
                     '(OOM risk on small-memory machines).');
     }
 }
@@ -747,11 +757,17 @@ function noEgressHard() {
     return truthy(legacy);
 }
 
+// 低内存档把已请求的隧道跳过了（出声与 LINK_FAIL=lowmem 共用）。
+function lowMemTunnelSkip() {
+    return lowMemActive() && tunnelRequested() &&
+        !tunnelForcedByEnv() && !noEgressHard() && !tunnelModeOff();
+}
+
 // 是否完全跳过连接器模块。
 function noEgress() {
     if (noEgressHard() || tunnelModeOff()) return true;
-    // 低内存档默认不拉 17 MB 的隧道模块：解压后的镜像常驻在 GOMEMLIMIT 之外，
-    // 小内存里没有它的位置。环境变量明确要时照旧拉。
+    // 低内存档没明确要就不拉 17 MB 的隧道模块；头部/面板/密封
+    // 配置任一明确要（同权裁决）就照旧拉，真跳过出声+lowmem。
     if (lowMemActive() && !tunnelForcedByEnv()) return true;
     return !tunnelRequested();
 }
@@ -901,11 +917,12 @@ function applyConsoleRelaySettings() {
             else delete process.env[name];
         }
     }
+    // 别名墓碑写 present-empty 不 delete：缺席会让快照回退复活旧 pair。
     if ('TUNNEL_SECRET' in saved) {
-        delete process.env.ARGO_AUTH;
-        delete process.env.TUNNEL_TOKEN;
+        process.env.ARGO_AUTH = '';
+        process.env.TUNNEL_TOKEN = '';
     }
-    if ('PUBLIC_HOST' in saved) delete process.env.ARGO_DOMAIN;
+    if ('PUBLIC_HOST' in saved) process.env.ARGO_DOMAIN = '';
 }
 
 const NEVER_PERSIST = new Set(['ADMIN_PASSWORD', 'LINK_FAIL',
@@ -2530,7 +2547,8 @@ async function main() {
     let releaseCoreReady;
     const coreReady = new Promise((resolve) => { releaseCoreReady = resolve; });
     if (wantFetch) clearTempHostEnv();
-    process.env.LINK_FAIL = wantFetch ? 'warming' : 'off';
+    process.env.LINK_FAIL = wantFetch ? 'warming'
+        : (lowMemTunnelSkip() ? 'lowmem' : 'off');
     const ip = hostIp();
     if (ip) process.env.PUBLIC_IP = ip;
 

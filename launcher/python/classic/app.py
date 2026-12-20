@@ -701,14 +701,28 @@ def _tunnel_mode_off():
 
 
 def _tunnel_forced_by_env():
-    """操作员是否在**环境变量**里明确要隧道（不含密封配置里的构建默认值）。"""
+    """操作员是否明确要隧道：面板环境变量与文件头常量同权。
+
+    总指挥裁决（2026-12-21）：头部 TUNNEL_ENABLE 非空就是真意图，
+    与面板变量同权，低内存档不得再以"只是构建默认值"为由静默
+    跳过。显式关仍压过一切：硬关/软关、环境里写了非真值、
+    控制台所有权下保存的空/非真开关，都不许被头部值复活。
+    密封 settings 里的 TUNNEL_ENABLE=1（打包默认值）同理认。
+    """
     if _tunnel_hard_off() or _tunnel_mode_off():
         return False
     flag = env("TUNNEL_ENABLE").lower()
     if flag:
         return _truthy(flag)
-    return any(env(name) for name in ("TUNNEL_SECRET", "ARGO_AUTH",
-               "TUNNEL_TOKEN", "PUBLIC_HOST", "ARGO_DOMAIN"))
+    if any(env(name) for name in ("TUNNEL_SECRET", "ARGO_AUTH",
+               "TUNNEL_TOKEN", "PUBLIC_HOST", "ARGO_DOMAIN")):
+        return True
+    saved = settings()
+    if saved.get("RELAY_CONSOLE") == "1" and "TUNNEL_ENABLE" in saved:
+        return _truthy(saved.get("TUNNEL_ENABLE", ""))
+    if _truthy(TUNNEL_ENABLE):
+        return True
+    return _truthy(saved.get("TUNNEL_ENABLE", ""))
 
 
 def apply_low_mem():
@@ -736,18 +750,19 @@ def apply_low_mem():
 
 def note_low_mem_tunnel_skip():
     """lowmem 跳过隧道时说清后果，免得 vmess 入口消失得无声无息。"""
-    if low_mem_active() and no_egress() and tunnel_requested():
+    if low_mem_tunnel_skip():
         print("low-memory profile: tunnel module skipped to fit the small-memory budget; "
-              "the vmess node will not appear. Set TUNNEL_ENABLE=1 in "
-              "the environment to force it (OOM risk on small-memory machines).",
+              "the vmess node will not appear (LINK_FAIL=lowmem). Set "
+              "TUNNEL_ENABLE=1 in the file header or the panel environment "
+              "to force it (OOM risk on small-memory machines).",
               flush=True)
 
 
 def tunnel_allowed_under_low_mem():
     """低内存档下要不要照常拉隧道模块。
 
-    默认不拉（no_egress 返回 True），只有环境变量里明确要才拉——密封配置里的
-    TUNNEL_ENABLE=1 是构建期默认值，不代表这台机器装得下。
+    头部/面板/密封配置任一明确要就照拉（同权裁决）；都没明确要
+    时不拉，省下 17 MB 模块的常驻。
     """
     return _tunnel_forced_by_env()
 
@@ -788,14 +803,21 @@ def _no_egress_hard():
     return _truthy(env(_m("PYKIT_NO_EGRESS")))
 
 
+def low_mem_tunnel_skip():
+    """低内存档把已请求的隧道跳过了（出声与 LINK_FAIL=lowmem 共用）。"""
+    return (low_mem_active() and tunnel_requested()
+            and not tunnel_allowed_under_low_mem()
+            and not _no_egress_hard() and not _tunnel_mode_off())
+
+
 def no_egress():
     """是否完全跳过连接器模块。硬显式关连下载一并断。"""
     if _no_egress_hard() or _tunnel_mode_off():
         return True
-    # 低内存档：默认不拉 17 MB 的隧道模块。它不是可选的“优化”——解压后的
-    # 隧道镜像常驻在 GOMEMLIMIT 之外，小内存里没有它的位置。环境变量里明确
-    # 要（TUNNEL_ENABLE=1 / TUNNEL_SECRET / PUBLIC_HOST）时照旧拉，把选择权
-    # 留给操作员；只是构建期的默认值不再能替这台机器做决定。
+    # 低内存档：没明确要就不拉 17 MB 的隧道模块（解压镜像常驻在
+    # GOMEMLIMIT 之外）。头部/面板/密封配置任一明确要（同权裁决）
+    # 就照旧拉；真跳过时 note_low_mem_tunnel_skip 出声、
+    # LINK_FAIL=lowmem，不再静默装 off。
     if low_mem_active() and not tunnel_allowed_under_low_mem():
         return True
     return not tunnel_requested()
@@ -952,11 +974,13 @@ def apply_console_relay_settings():
                 os.environ[name] = saved[name]
             else:
                 os.environ.pop(name, None)
+    # 别名墓碑写 present-empty 不 pop：缺席会让核心/连接器的
+    # environ 快照回退把旧 pair 复活（与核心 publishRelayEnv 同口径）。
     if "TUNNEL_SECRET" in saved:
-        os.environ.pop("ARGO_AUTH", None)
-        os.environ.pop("TUNNEL_TOKEN", None)
+        os.environ["ARGO_AUTH"] = ""
+        os.environ["TUNNEL_TOKEN"] = ""
     if "PUBLIC_HOST" in saved:
-        os.environ.pop("ARGO_DOMAIN", None)
+        os.environ["ARGO_DOMAIN"] = ""
 
 
 _MAX_SETTINGS_BYTES = 1 << 20
@@ -3069,7 +3093,8 @@ def main():
     core_ready = threading.Event()
     if want_fetch:
         _clear_temp_host_env()
-    os.environ[_m("LINK_FAIL")] = "warming" if want_fetch else "off"
+    os.environ[_m("LINK_FAIL")] = ("warming" if want_fetch else
+                                  "lowmem" if low_mem_tunnel_skip() else "off")
     ip = host_ip()
     if ip:
         os.environ[_m("PUBLIC_IP")] = ip

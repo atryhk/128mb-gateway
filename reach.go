@@ -744,6 +744,8 @@ func linkConfigDeadGuidance(reason string) string {
 		return "固定隧道缺凭据和固定域名（nopair）：两者补齐成对，或把隧道模式改成临时域名"
 	case "off":
 		return "连接器已关闭（off）"
+	case "lowmem":
+		return "低内存档跳过隧道模块（lowmem）：头部或面板环境变量设 TUNNEL_ENABLE=1 可强制开启（小内存有 OOM 风险）"
 	}
 	return ""
 }
@@ -1935,7 +1937,7 @@ func (s *runtimeState) connectorWatchdog() {
 	r.lastConnectorReason = reason
 	r.mu.Unlock()
 	switch reason {
-	case "", "warming", "off", "refused", "stopped", "download",
+	case "", "warming", "off", "lowmem", "refused", "stopped", "download",
 		"load", "start", "cpu", "arch", "libc", "noexec", "manifest",
 		"nodomain", "notoken", "nopair":
 	default:
