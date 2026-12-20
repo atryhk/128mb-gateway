@@ -310,7 +310,7 @@ func (s *runtimeState) linkFailure() string {
 func hardLinkFailure(reason string) bool {
 	switch reason {
 	case "refused", "download", "load", "start", "cpu", "stopped", "off",
-		"lowmem", // 低内存档跳过隧道模块（启动器出声，不再装 off）
+		"lowmem", // 低内存档跳过隧道模块（启动器出声报 LINK_FAIL=lowmem，不再装 off；头部非空与面板变量同权）
 		"arch", "libc", "noexec", "manifest",
 		"nodomain", "notoken", "nopair":
 		return true
