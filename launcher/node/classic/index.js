@@ -11,10 +11,10 @@ const UDP_MASK_KEY = '';  // 包变换用的密钥；留空自动处理，一般
 const UDP_BRUTAL = '';  // HY2 暴力拥塞控制，1=开（跑满下面设好的带宽、丢包也不减速），0=关（用默认算法，丢包就减速）
 const UDP_UP_MBPS = '';  // Brutal 开时，手机下载速度上限（兆每秒）；其实是服务器的上行
 const UDP_DOWN_MBPS = '';  // Brutal 开时，手机上传速度上限（兆每秒）；其实是服务器的下行
-const TUNNEL_ENABLE = '1';  // 是否启用 Cloudflare 隧道，1=开，0=关（关了只走直连端口）；留空用打包好的默认值（现在默认开）
+let TUNNEL_ENABLE = '1';  // 是否启用 Cloudflare 隧道，1=开，0=关（关了只走直连端口）；留空用打包好的默认值（现在默认开）
 const TUNNEL_SECRET = '';  // 固定隧道（named tunnel）的密钥；用临时隧道（quick tunnel）就留空
 const PUBLIC_HOST = '';  // 固定隧道的域名；用临时隧道就留空，会自动分配一个
-const OFFLINE_MODE = '';  // 离线模式，填 "true"=不联网、不建隧道；平时留空
+let OFFLINE_MODE = '';  // 离线模式，填 "true"=不联网、不建隧道；平时留空
 const DEBUG_LOG = '';  // 调试日志，1=开（日志记很多，面板上也能看到）；平时留空，查完问题记得关
 const KSRT_STEALTH = '';  // 环境清理，1=开（清理启动临时文件等）；一般保持默认
 const KSRT_HARDEN = '';  // 安全加固，1=开（更严格的检查）；一般保持默认
@@ -101,8 +101,18 @@ const SETTINGS_DEFAULTS = [
     ['AS_TAG', AS_TAG],
 ];
 
-
-
+// 判定测试模拟改文件头常量用（与 app.py 的 set_file 同口径）：
+// Python 侧能直接改模块全局，Node 头部是词法绑定，测试够不着，
+// 出厂 TUNNEL_ENABLE=1 就会被当成"什么都没设"的答案。只经
+// _internals 暴露，生产路径不调用。
+function setHeaderConstants({ enable = '', offline = '' } = {}) {
+    TUNNEL_ENABLE = enable;
+    OFFLINE_MODE = offline;
+    for (const pair of SETTINGS_DEFAULTS) {
+        if (pair[0] === 'TUNNEL_ENABLE') pair[1] = enable;
+        if (pair[0] === 'OFFLINE_MODE') pair[1] = offline;
+    }
+}
 
 const crypto = require('crypto');
 const { spawn } = require('child_process');
@@ -702,7 +712,7 @@ function lowMemActive() {
 // 操作员是否明确要隧道：面板环境变量与文件头常量同权（总指挥
 // 裁决 2026-12-21，与 app.py _tunnel_forced_by_env 同口径）。
 // 显式关仍压过一切：硬关/软关、环境非真值、控制台保存的
-// 空/非真开关，都不许被头部值复活。
+// 空/非真开关，都不许被头部值重新启用。
 function tunnelForcedByEnv() {
     if (tunnelHardOff() || tunnelModeOff()) return false;
     const flag = (env('TUNNEL_ENABLE') || '').toLowerCase();
@@ -928,7 +938,7 @@ function applyConsoleRelaySettings() {
             else delete process.env[name];
         }
     }
-    // 别名墓碑写 present-empty 不 delete：缺席会让快照回退复活旧 pair。
+    // 别名墓碑写 present-empty 不 delete：缺席会让快照回退拉回旧 pair。
     if ('TUNNEL_SECRET' in saved) {
         process.env.ARGO_AUTH = '';
         process.env.TUNNEL_TOKEN = '';
@@ -2935,7 +2945,7 @@ module.exports = {
                   stageModule, mapStaged, releaseStaged,
                   debugEnabled, writeFatalRecord,
                   watchHost, noEgressHard, port, download, adopt, diskName, parseSettings,
-                  refusalWord, truthy },
+                  refusalWord, truthy, setHeaderConstants, tunnelForcedByEnv },
 };
 
 

@@ -706,7 +706,7 @@ def _tunnel_forced_by_env():
     总指挥裁决（2026-12-21）：头部 TUNNEL_ENABLE 非空就是真意图，
     与面板变量同权，低内存档不得再以"只是构建默认值"为由静默
     跳过。显式关仍压过一切：硬关/软关、环境里写了非真值、
-    控制台所有权下保存的空/非真开关，都不许被头部值复活。
+    控制台所有权下保存的空/非真开关，都不许被头部值重新启用。
     密封 settings 里的 TUNNEL_ENABLE=1（打包默认值）同理认。
     """
     if _tunnel_hard_off() or _tunnel_mode_off():
@@ -988,7 +988,7 @@ def apply_console_relay_settings():
             else:
                 os.environ.pop(name, None)
     # 别名墓碑写 present-empty 不 pop：缺席会让核心/连接器的
-    # environ 快照回退把旧 pair 复活（与核心 publishRelayEnv 同口径）。
+    # environ 快照回退把旧 pair 拉回（与核心 publishRelayEnv 同口径）。
     if "TUNNEL_SECRET" in saved:
         os.environ["ARGO_AUTH"] = ""
         os.environ["TUNNEL_TOKEN"] = ""

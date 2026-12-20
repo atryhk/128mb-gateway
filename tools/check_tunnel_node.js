@@ -34,7 +34,7 @@ const launcher = require(path.join(__dirname, '..', 'launcher', 'node', 'classic
 
 const KEYS = ['TUNNEL_ENABLE', 'TUNNEL_SECRET', 'PUBLIC_HOST', 'ARGO_DOMAIN',
     'OFFLINE_MODE', 'DISABLE_ARGO', 'TUNNEL_MODE', 'LINK_MODE',
-    'PYKIT_NO_EGRESS'];
+    'PYKIT_NO_EGRESS', 'LOW_MEM'];
 
 let failed = 0;
 
@@ -74,12 +74,53 @@ const CASES = [
         { TUNNEL_MODE: 'quick', TUNNEL_ENABLE: '1' }, true, false],
 ];
 
+// 表格问的是"环境里设什么"，文件头须先模拟成空（与 Python 侧
+// set_file() 同口径）；出厂头部 TUNNEL_ENABLE=1 是真意图，
+// 不清掉的话"什么都没设"问到的其实是头部值。
+launcher._internals.setHeaderConstants({});
 for (const [label, env, wantTunnel, wantNoEgress] of CASES) {
     clearEnv();
     for (const [k, v] of Object.entries(env)) process.env[k] = v;
     check(`${label} -> tunnel=${wantTunnel}`, launcher.tunnelRequested(), wantTunnel);
     check(`${label} -> no_egress=${wantNoEgress}`, launcher.noEgress(), wantNoEgress);
 }
+
+// 文件头非空=真意图，与面板变量同权（2026-12-21 裁决）：
+// 头部写 1、环境什么都没有，隧道照开；显式关仍压过头部。
+for (const [label, header, env, wantTunnel, wantNoEgress] of [
+    ['file: TUNNEL_ENABLE=1', { enable: '1' }, {}, true, false],
+    ['file: OFFLINE_MODE wins', { enable: '1', offline: 'true' }, {}, false, true],
+    ['env beats file (off)', { enable: '1' }, { TUNNEL_ENABLE: '0' }, false, true],
+]) {
+    clearEnv();
+    launcher._internals.setHeaderConstants(header);
+    for (const [k, v] of Object.entries(env)) process.env[k] = v;
+    check(`${label} -> tunnel=${wantTunnel}`, launcher.tunnelRequested(), wantTunnel);
+    check(`${label} -> no_egress=${wantNoEgress}`, launcher.noEgress(), wantNoEgress);
+}
+
+// 低内存判定矩阵（与 check_tunnel_default.py 同表）：头部非空
+// 与面板变量同权，128MB 档不得静默跳过；显式关仍压过头部。
+for (const [label, header, env, wantForced, wantNoEgress] of [
+    ['lowmem header=1', { enable: '1' }, { LOW_MEM: '1' }, true, false],
+    ['lowmem panel=1', {}, { LOW_MEM: '1', TUNNEL_ENABLE: '1' }, true, false],
+    ['lowmem header=1 panel=0', { enable: '1' },
+        { LOW_MEM: '1', TUNNEL_ENABLE: '0' }, false, true],
+    ['lowmem header=1 mode=off', { enable: '1' },
+        { LOW_MEM: '1', TUNNEL_MODE: 'off' }, false, true],
+    ['lowmem nothing', {}, { LOW_MEM: '1' }, false, true],
+]) {
+    clearEnv();
+    launcher._internals.setHeaderConstants(header);
+    for (const [k, v] of Object.entries(env)) process.env[k] = v;
+    // 不跑 applyDefaults：谓词本身须认头部。
+    check(`${label} -> forced=${wantForced}`,
+        launcher._internals.tunnelForcedByEnv(), wantForced);
+    check(`${label} -> no_egress=${wantNoEgress}`,
+        launcher.noEgress(), wantNoEgress);
+}
+clearEnv();
+launcher._internals.setHeaderConstants({ enable: '1' });
 
 // applyDefaults must publish a file constant and must not overwrite the
 // environment.
